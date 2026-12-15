@@ -22,7 +22,7 @@ export default function LoginPage() {
       toast.success('Logged in!')
       navigate('/documents')
     } catch (err) {
-      if (axios.isAxiosError(err) && err.response?.data?.detail) {
+      if (axios.isAxiosError(err) && typeof err.response?.data?.detail === 'string') {
         toast.error(err.response.data.detail)
       } else {
         toast.error('Login failed. Please try again.')

@@ -17,8 +17,12 @@ export default function RegisterPage() {
       toast.error('Passwords do not match.')
       return
     }
-    if (password.length < 8) {
-      toast.error('Password must be at least 8 characters.')
+    if (!password.trim() || Array.from(password).length < 8) {
+      toast.error('Use at least 8 characters, including a non-space character.')
+      return
+    }
+    if (new TextEncoder().encode(password).length > 72) {
+      toast.error('Password exceeds the 72-byte limit.')
       return
     }
     setLoading(true)
@@ -28,7 +32,7 @@ export default function RegisterPage() {
       toast.success('Account created!')
       navigate('/documents')
     } catch (err) {
-      if (axios.isAxiosError(err) && err.response?.data?.detail) {
+      if (axios.isAxiosError(err) && typeof err.response?.data?.detail === 'string') {
         toast.error(err.response.data.detail)
       } else {
         toast.error('Registration failed. Please try again.')

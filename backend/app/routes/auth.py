@@ -1,18 +1,64 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from asyncpg import UniqueViolationError
+from email_validator import EmailNotValidError, validate_email
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, Field, field_validator
 
 from app.auth import create_access_token, hash_password, verify_password
 from app.db.database import get_pool
 from app.dependencies import get_current_user
 
-router = APIRouter(prefix="/auth", tags=["auth"])
+class AuthRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle(request: Request):
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                # FastAPI's default validation payload can include submitted credentials.
+                raise HTTPException(422, "Provide a valid email and password.") from None
+
+        return handle
 
 
-class AuthIn(BaseModel):
+router = APIRouter(prefix="/auth", tags=["auth"], route_class=AuthRoute)
+
+
+class LoginIn(BaseModel):
     email: str
-    password: str
+    password: str = Field(repr=False)
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, value: str) -> str:
+        email = value.strip()
+        try:
+            validate_email(email, check_deliverability=False)
+        except EmailNotValidError:
+            raise HTTPException(422, "Enter a valid email address.") from None
+        return email
+
+    @field_validator("password")
+    @classmethod
+    def check_password(cls, value: str) -> str:
+        if not value or "\x00" in value:
+            raise HTTPException(422, "Enter a valid password.")
+        return value
+
+
+class RegisterIn(LoginIn):
+    @field_validator("password")
+    @classmethod
+    def check_new_password(cls, value: str) -> str:
+        if not value.strip() or len(value) < 8:
+            raise HTTPException(422, "Use at least 8 characters, including a non-space character.")
+        if len(value.encode("utf-8")) > 72:
+            raise HTTPException(422, "Password exceeds the 72-byte limit.")
+        return value
 
 
 class TokenOut(BaseModel):
@@ -21,26 +67,35 @@ class TokenOut(BaseModel):
 
 
 @router.post("/register", response_model=TokenOut, status_code=201)
-async def register(body: AuthIn):
+async def register(body: RegisterIn):
     pool = await get_pool()
-    existing = await pool.fetchrow("SELECT id FROM users WHERE email = $1", body.email)
+    email = body.email.lower()
+    existing = await pool.fetchrow("SELECT id FROM users WHERE lower(email) = $1", email)
     if existing:
-        raise HTTPException(status_code=400, detail="Email already registered.")
+        raise HTTPException(409, "Email already registered.")
     hashed = hash_password(body.password)
-    row = await pool.fetchrow(
-        "INSERT INTO users (email, password_hash) VALUES ($1, $2) RETURNING id",
-        body.email,
-        hashed,
-    )
+    try:
+        row = await pool.fetchrow(
+            "INSERT INTO users (email, password_hash) VALUES ($1, $2) RETURNING id",
+            email,
+            hashed,
+        )
+    except UniqueViolationError:
+        raise HTTPException(409, "Email already registered.") from None
     return TokenOut(access_token=create_access_token(row["id"]))
 
 
 @router.post("/login", response_model=TokenOut)
-async def login(body: AuthIn):
+async def login(body: LoginIn):
     pool = await get_pool()
-    row = await pool.fetchrow(
-        "SELECT id, password_hash FROM users WHERE email = $1", body.email
+    # Preserve exact matches for legacy accounts that differ only in case.
+    rows = await pool.fetch(
+        """SELECT id, email, password_hash FROM users
+           WHERE lower(email) = lower($1)
+           ORDER BY (email = $1) DESC LIMIT 2""",
+        body.email,
     )
+    row = rows[0] if rows and (len(rows) == 1 or rows[0]["email"] == body.email) else None
     if not row or not verify_password(body.password, row["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid email or password.")
     return TokenOut(access_token=create_access_token(row["id"]))
