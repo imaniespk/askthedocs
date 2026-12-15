@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from app.config import settings
 from app.db.database import get_pool
+from app.db.document_access import CAN_READ_DOCUMENT
 from app.dependencies import get_current_user
 from app.worker.processor import process_document
 
@@ -95,12 +96,10 @@ async def upload_document(
 async def list_documents(user_id: UUID = Depends(get_current_user)):
     pool = await get_pool()
     rows = await pool.fetch(
-        """
-        SELECT DISTINCT d.id, d.filename, d.size_bytes, d.status, d.created_at
+        f"""
+        SELECT d.id, d.filename, d.size_bytes, d.status, d.created_at
         FROM documents d
-        LEFT JOIN group_documents gd ON gd.document_id = d.id
-        LEFT JOIN group_members gm ON gm.group_id = gd.group_id AND gm.user_id = $1
-        WHERE d.user_id = $1 OR gm.user_id = $1
+        WHERE {CAN_READ_DOCUMENT}
         ORDER BY d.created_at DESC
         """,
         user_id,
@@ -117,23 +116,16 @@ async def list_documents(user_id: UUID = Depends(get_current_user)):
     ]
 
 
-GROUP_ACCESS_QUERY = """
-    SELECT storage_path, filename FROM documents
-    WHERE id = $1 AND (
-        user_id = $2
-        OR EXISTS (
-            SELECT 1 FROM group_documents gd
-            JOIN group_members gm ON gm.group_id = gd.group_id
-            WHERE gd.document_id = $1 AND gm.user_id = $2
-        )
-    )
+GROUP_ACCESS_QUERY = f"""
+    SELECT storage_path, filename FROM documents d
+    WHERE {CAN_READ_DOCUMENT} AND d.id = $2
 """
 
 
 @router.get("/{document_id}/file")
 async def serve_file(document_id: UUID, user_id: UUID = Depends(get_current_user)):
     pool = await get_pool()
-    row = await pool.fetchrow(GROUP_ACCESS_QUERY, document_id, user_id)
+    row = await pool.fetchrow(GROUP_ACCESS_QUERY, user_id, document_id)
     if not row:
         raise HTTPException(status_code=404, detail="Document not found.")
 
@@ -152,7 +144,7 @@ async def serve_file(document_id: UUID, user_id: UUID = Depends(get_current_user
 @router.get("/{document_id}/content", response_model=ContentOut)
 async def get_content(document_id: UUID, user_id: UUID = Depends(get_current_user)):
     pool = await get_pool()
-    row = await pool.fetchrow(GROUP_ACCESS_QUERY, document_id, user_id)
+    row = await pool.fetchrow(GROUP_ACCESS_QUERY, user_id, document_id)
     if not row:
         raise HTTPException(status_code=404, detail="Document not found.")
 

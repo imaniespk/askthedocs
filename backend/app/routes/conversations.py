@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from app.config import settings
 from app.db.database import get_pool
+from app.db.document_access import CAN_READ_DOCUMENT
 from app.dependencies import get_current_user
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
@@ -32,6 +33,15 @@ async def _generate_answer(prompt: str) -> str:
         return response.text.strip()
 
 TOP_K = 3
+
+DOCUMENT_MATCHES = f"""
+    SELECT c.id, c.content, c.page_number, d.filename
+    FROM chunks c
+    JOIN documents d ON d.id = c.document_id
+    WHERE {CAN_READ_DOCUMENT} AND d.id = $2
+    ORDER BY c.embedding <=> $3::vector
+    LIMIT $4
+"""
 
 
 class TitleIn(BaseModel):
@@ -188,12 +198,13 @@ async def get_messages(conversation_id: UUID, user_id: UUID = Depends(get_curren
         sources = []
         if r["source_chunks"]:
             chunk_rows = await pool.fetch(
-                """
+                f"""
                 SELECT c.id, c.content, c.page_number, d.filename
                 FROM chunks c
                 JOIN documents d ON d.id = c.document_id
-                WHERE c.id = ANY($1::uuid[])
+                WHERE {CAN_READ_DOCUMENT} AND c.id = ANY($2::uuid[])
                 """,
+                user_id,
                 r["source_chunks"],
             )
             sources = [
@@ -233,13 +244,8 @@ async def ask_question(
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found.")
 
-    embed_resp = await _openai.embeddings.create(
-        model="text-embedding-3-small",
-        input=body.question,
-    )
-    q_vector = embed_resp.data[0].embedding
-    q_vector_str = f"[{','.join(str(x) for x in q_vector)}]"
-
+    # Reject inaccessible selections before embedding. Recheck on read in case access changes.
+    document_ids = list(dict.fromkeys(body.document_ids or []))
     if body.group_id:
         member = await pool.fetchrow(
             "SELECT 1 FROM group_members WHERE group_id = $1 AND user_id = $2",
@@ -248,64 +254,63 @@ async def ask_question(
         )
         if not member:
             raise HTTPException(status_code=403, detail="You are not a member of this group.")
+    elif document_ids:
+        count = await pool.fetchval(
+            f"SELECT COUNT(*) FROM documents d WHERE {CAN_READ_DOCUMENT} AND d.id = ANY($2::uuid[])",
+            user_id,
+            document_ids,
+        )
+        if count != len(document_ids):
+            raise HTTPException(status_code=404, detail="Document not found.")
+
+    embed_resp = await _openai.embeddings.create(
+        model="text-embedding-3-small",
+        input=body.question,
+    )
+    q_vector = embed_resp.data[0].embedding
+    q_vector_str = f"[{','.join(str(x) for x in q_vector)}]"
+
+    if body.group_id:
         chunk_rows = await pool.fetch(
             """
             SELECT c.id, c.content, c.page_number, d.filename
             FROM chunks c
             JOIN documents d ON d.id = c.document_id
             JOIN group_documents gd ON gd.document_id = d.id
-            WHERE gd.group_id = $2
+            JOIN group_members gm ON gm.group_id = gd.group_id
+            WHERE gd.group_id = $2 AND gm.user_id = $4
             ORDER BY c.embedding <=> $1::vector
             LIMIT $3
             """,
             q_vector_str,
             body.group_id,
             TOP_K,
+            user_id,
         )
-    elif body.document_ids:
-        if len(body.document_ids) == 1:
+    elif document_ids:
+        if len(document_ids) == 1:
             chunk_rows = await pool.fetch(
-                """
-                SELECT c.id, c.content, c.page_number, d.filename
-                FROM chunks c
-                JOIN documents d ON d.id = c.document_id
-                WHERE c.document_id = $2
-                ORDER BY c.embedding <=> $1::vector
-                LIMIT $3
-                """,
-                q_vector_str,
-                body.document_ids[0],
-                TOP_K,
+                DOCUMENT_MATCHES, user_id, document_ids[0], q_vector_str, TOP_K,
             )
         else:
             # Per document: always include first chunk (title/author info)
             # plus top similarity matches, then interleave across docs
             per_doc_k = max(2, TOP_K)
             per_doc_rows = []
-            for doc_id in body.document_ids:
+            for doc_id in document_ids:
                 first_chunk = await pool.fetchrow(
-                    """
+                    f"""
                     SELECT c.id, c.content, c.page_number, d.filename
                     FROM chunks c
                     JOIN documents d ON d.id = c.document_id
-                    WHERE c.document_id = $1
+                    WHERE {CAN_READ_DOCUMENT} AND d.id = $2
                     ORDER BY c.chunk_index ASC
                     LIMIT 1
                     """,
-                    doc_id,
+                    user_id, doc_id,
                 )
                 similar = await pool.fetch(
-                    """
-                    SELECT c.id, c.content, c.page_number, d.filename
-                    FROM chunks c
-                    JOIN documents d ON d.id = c.document_id
-                    WHERE c.document_id = $2
-                    ORDER BY c.embedding <=> $1::vector
-                    LIMIT $3
-                    """,
-                    q_vector_str,
-                    doc_id,
-                    per_doc_k,
+                    DOCUMENT_MATCHES, user_id, doc_id, q_vector_str, per_doc_k,
                 )
                 doc_chunks = []
                 seen_in_doc: set = set()
