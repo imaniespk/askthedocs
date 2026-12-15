@@ -10,13 +10,14 @@ from app.routes import auth, conversations, documents, groups
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if settings.database_url:
-        pool = await get_pool()
+    pool = await get_pool()
+    try:
         await pool.execute(
             "UPDATE documents SET status = 'error' WHERE status = 'processing'"
         )
-    yield
-    await close_pool()
+        yield
+    finally:
+        await close_pool()
 
 
 app = FastAPI(

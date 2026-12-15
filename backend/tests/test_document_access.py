@@ -1,5 +1,6 @@
 """Exercise route authorization with synthetic data and no external services."""
 
+import os
 import re
 import sqlite3
 from datetime import datetime
@@ -10,8 +11,11 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 
-from app.routes import conversations as chat
-from app.routes import documents
+from config_fixture import TEST_ENV
+
+with patch.dict(os.environ, TEST_ENV):
+    from app.routes import conversations as chat
+    from app.routes import documents
 
 
 class LocalPool:

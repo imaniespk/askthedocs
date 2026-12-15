@@ -215,6 +215,11 @@ pip install -r requirements.txt
 Create your local environment file from the provided example:
 cp .env.example .env
 Configure the required values inside .env.
+Startup requires a PostgreSQL `DATABASE_URL`, an `OPENAI_API_KEY`, and a random
+`JWT_SECRET` of at least 32 bytes. Generate a separate secret for each environment
+with `openssl rand -hex 32`. Changing it invalidates existing login tokens.
+`GEMINI_API_KEY` is optional. For deployment, set `ENV=production` and configure
+`CORS_ORIGINS` with your frontend origin.
 Example:
 ENV=development
 
