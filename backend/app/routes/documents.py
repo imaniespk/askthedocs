@@ -1,16 +1,18 @@
 import mimetypes
 from pathlib import Path
+from shutil import copyfileobj
 from uuid import UUID, uuid4
 
 import mammoth
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from app.config import settings
 from app.db.database import get_pool
 from app.db.document_access import CAN_READ_DOCUMENT
 from app.dependencies import get_current_user
+from app.uploads import read_upload, validate_content
 from app.worker.processor import process_document
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -32,54 +34,45 @@ class ContentOut(BaseModel):
     content: str
 
 
-@router.post("/", response_model=DocumentOut, status_code=201)
+@router.post(
+    "/", response_model=DocumentOut, status_code=201,
+    openapi_extra={"requestBody": {"required": True, "content": {"multipart/form-data": {
+        "schema": {"type": "object", "required": ["file"],
+                   "properties": {"file": {"type": "string", "format": "binary"}}}
+    }}}},
+)
 async def upload_document(
+    request: Request,
     background_tasks: BackgroundTasks,
-    file: UploadFile = File(...),
     user_id: UUID = Depends(get_current_user),
 ):
-    allowed = (".pdf", ".docx", ".txt")
-    if not any(file.filename.lower().endswith(ext) for ext in allowed):
-        raise HTTPException(status_code=400, detail="Only PDF, DOCX, and TXT files are supported.")
-
-    content = await file.read()
-    size_bytes = len(content)
-
-    if size_bytes > settings.max_upload_size_mb * 1024 * 1024:
-        raise HTTPException(
-            status_code=413,
-            detail=f"File exceeds {settings.max_upload_size_mb} MB limit.",
+    async with read_upload(request) as (file, suffix):
+        pool = await get_pool()
+        existing = await pool.fetchrow(
+            "SELECT id FROM documents WHERE filename = $1 AND user_id = $2",
+            file.filename, user_id,
         )
+        if existing:
+            raise HTTPException(409, "Document already uploaded. Delete it first or rename it.")
 
-    pool = await get_pool()
-    existing = await pool.fetchrow(
-        "SELECT id FROM documents WHERE filename = $1 AND user_id = $2",
-        file.filename, user_id,
-    )
-    if existing:
-        raise HTTPException(
-            status_code=409,
-            detail=f'"{file.filename}" is already uploaded. Delete it first or rename the file.',
-        )
-
-    doc_id = uuid4()
-    suffix = Path(file.filename).suffix.lower()
-    file_path = UPLOAD_DIR / f"{doc_id}{suffix}"
-    file_path.write_bytes(content)
-    del content
-
-    row = await pool.fetchrow(
-        """
-        INSERT INTO documents (id, filename, storage_path, size_bytes, status, user_id)
-        VALUES ($1, $2, $3, $4, 'pending', $5)
-        RETURNING id, filename, size_bytes, status, created_at
-        """,
-        doc_id,
-        file.filename,
-        str(file_path),
-        size_bytes,
-        user_id,
-    )
+        await run_in_threadpool(validate_content, file.file, suffix)
+        doc_id = uuid4()
+        file_path = UPLOAD_DIR / f"{doc_id}{suffix}"
+        output = file_path.open("xb")
+        try:
+            with output:
+                await run_in_threadpool(copyfileobj, file.file, output, 65536)
+            row = await pool.fetchrow(
+                """
+                INSERT INTO documents (id, filename, storage_path, size_bytes, status, user_id)
+                VALUES ($1, $2, $3, $4, 'pending', $5)
+                RETURNING id, filename, size_bytes, status, created_at
+                """,
+                doc_id, file.filename, str(file_path), file.size, user_id,
+            )
+        except BaseException:
+            file_path.unlink(missing_ok=True)
+            raise
 
     background_tasks.add_task(process_document, doc_id)
 
