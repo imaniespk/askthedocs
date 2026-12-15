@@ -105,6 +105,24 @@ class DocumentAccessTests(IsolatedAsyncioTestCase):
             result = await self.ask(ids, group)
             self.assertEqual({s.filename for s in result.sources}, expected)
 
+    async def test_question_limits_precede_provider_calls(self):
+        await self.ask([self.own])
+        for field in ("questions_per_minute", "questions_per_day"):
+            with patch.object(chat.settings, field, 1):
+                with self.assertRaises(HTTPException) as error:
+                    await self.ask([self.own])
+                self.assertEqual(error.exception.status_code, 429)
+        self.embed.assert_awaited_once()
+        self.generate.assert_awaited_once()
+
+    async def test_unbounded_inputs_rejected_before_embedding(self):
+        for body in [chat.MessageIn(question=" "), chat.MessageIn(question="x" * 4001),
+                     chat.MessageIn(question="test", document_ids=[uuid4() for _ in range(6)])]:
+            with self.assertRaises(HTTPException) as error:
+                await chat.ask_question(self.conv, body, self.user)
+            self.assertEqual(error.exception.status_code, 422)
+        self.embed.assert_not_awaited()
+
     async def test_revocation_during_embedding(self):
         async def revoke(**kwargs):
             self.pool.db.execute("DELETE FROM group_members")

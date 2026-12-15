@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import DOMPurify from 'dompurify'
+import axios from 'axios'
 import toast from 'react-hot-toast'
 import client, { API } from '../api/client'
 
@@ -201,7 +202,7 @@ export default function ChatPage() {
   }, [previewDoc?.id])
 
   const ask = useMutation({
-    mutationFn: async (question: string) => {
+    mutationFn: async ({ question }: { question: string; messageId: string }) => {
       let convId = conversationId
       if (!convId) {
         const res = await client.post(`${API}/conversations/`)
@@ -219,6 +220,12 @@ export default function ChatPage() {
         ...prev,
         { id: data.id, role: 'assistant', text: data.content, sources: data.sources },
       ])
+    },
+    onError: (error, { question, messageId }) => {
+      const detail = axios.isAxiosError(error) ? error.response?.data?.detail : undefined
+      toast.error(typeof detail === 'string' ? detail : 'Could not send question. Please try again.')
+      setMessages(prev => prev.filter(message => message.id !== messageId))
+      setInput(current => current || question)
     },
   })
 
@@ -289,9 +296,10 @@ export default function ChatPage() {
   function handleSend() {
     const text = input.trim()
     if (!text || ask.isPending) return
-    setMessages(prev => [...prev, { id: crypto.randomUUID(), role: 'user', text }])
+    const messageId = crypto.randomUUID()
+    setMessages(prev => [...prev, { id: messageId, role: 'user', text }])
     setInput('')
-    ask.mutate(text)
+    ask.mutate({ question: text, messageId })
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {

@@ -66,7 +66,7 @@ async def process_document(document_id: UUID) -> None:
 
         chunks = _extract_text(row["storage_path"])
 
-        if not chunks:
+        if not chunks or len(chunks) > settings.max_chunks_per_document:
             await pool.execute(
                 "UPDATE documents SET status = 'error', updated_at = NOW() WHERE id = $1",
                 document_id,

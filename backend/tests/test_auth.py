@@ -15,6 +15,7 @@ with patch.dict(os.environ, TEST_ENV):
 
 class AuthTests(TestCase):
     def setUp(self):
+        self.enterContext(patch.object(auth.limits, "auth_attempts", auth.limits.RateLimit(60)))
         app = FastAPI()
         app.include_router(auth.router)
         self.client = TestClient(app)
@@ -34,6 +35,14 @@ class AuthTests(TestCase):
                 self.assertEqual(self.register(password).status_code, 422)
         for submit in (self.login, lambda email, pw: self.register(pw, email)):
             self.assertEqual(submit("invalid", "test-password").status_code, 422)
+        self.get_pool.assert_not_awaited()
+
+    def test_login_and_registration_share_ip_limit(self):
+        with patch.object(auth.settings, "auth_attempts_per_minute", 1):
+            self.assertEqual(self.login("invalid", "password").status_code, 422)
+            response = self.register("test-password")
+        self.assertEqual(response.status_code, 429)
+        self.assertGreater(int(response.headers["Retry-After"]), 0)
         self.get_pool.assert_not_awaited()
 
     def test_validation_does_not_echo_passwords(self):

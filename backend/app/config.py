@@ -11,6 +11,12 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173"
     database_url: str = Field(repr=False)
     max_upload_size_mb: PositiveInt = 10
+    auth_attempts_per_minute: PositiveInt = 15
+    requests_per_minute: PositiveInt = 180
+    uploads_per_hour: PositiveInt = 10
+    questions_per_minute: PositiveInt = 10
+    questions_per_day: PositiveInt = 100
+    max_chunks_per_document: PositiveInt = 100
     openai_api_key: str = Field(repr=False)
     gemini_api_key: str = Field(default="", repr=False)
     jwt_secret: str = Field(repr=False)

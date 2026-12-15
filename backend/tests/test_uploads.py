@@ -18,6 +18,7 @@ from config_fixture import TEST_ENV
 with patch.dict(os.environ, TEST_ENV):
     from app.routes import documents
     from app.config import settings
+    from app.worker import processor
 
 
 class UploadTests(TestCase):
@@ -109,3 +110,24 @@ class UploadTests(TestCase):
         self.app.dependency_overrides.clear()
         response = self.client.post("/documents/", content=b"invalid")
         self.assertIn(response.status_code, (401, 403))
+
+    def test_upload_limit_precedes_parsing(self):
+        user = uuid4()
+        self.app.dependency_overrides[documents.get_current_user] = lambda: user
+        with patch.object(settings, "uploads_per_hour", 1):
+            self.assertEqual(self.upload("a.txt", b"hello").status_code, 201)
+            self.assertEqual(self.client.post("/documents/").status_code, 429)
+        self.process.assert_awaited_once()
+
+    def test_excess_chunks_skip_embeddings(self):
+        import asyncio
+
+        self.pool.fetchrow.side_effect = None
+        self.pool.fetchrow.return_value = {"storage_path": "test.txt"}
+        self.enterContext(patch.object(processor, "get_pool", return_value=self.pool))
+        self.enterContext(patch.object(settings, "max_chunks_per_document", 1))
+        self.enterContext(patch.object(processor, "_extract_text", return_value=[("a", 1), ("b", 1)]))
+        embed = self.enterContext(patch.object(processor._openai.embeddings, "create", AsyncMock()))
+        asyncio.run(processor.process_document(uuid4()))
+        embed.assert_not_awaited()
+        self.assertIn("status = 'error'", self.pool.execute.call_args.args[0])

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from openai import APIStatusError, AsyncOpenAI, RateLimitError
 from pydantic import BaseModel
 
+from app import limits
 from app.config import settings
 from app.db.database import get_pool
 from app.db.document_access import CAN_READ_DOCUMENT
@@ -22,6 +23,7 @@ async def _generate_answer(prompt: str) -> str:
             model="gpt-4o-mini",
             messages=[{"role": "user", "content": prompt}],
             temperature=0.2,
+            max_tokens=1024,
         )
         return completion.choices[0].message.content.strip()
     except (RateLimitError, APIStatusError):
@@ -29,7 +31,9 @@ async def _generate_answer(prompt: str) -> str:
             raise
         genai.configure(api_key=settings.gemini_api_key)
         model = genai.GenerativeModel("gemini-1.5-flash")
-        response = await asyncio.to_thread(model.generate_content, prompt)
+        response = await asyncio.to_thread(
+            model.generate_content, prompt, generation_config={"max_output_tokens": 1024}
+        )
         return response.text.strip()
 
 TOP_K = 3
@@ -234,6 +238,10 @@ async def ask_question(
     body: MessageIn,
     user_id: UUID = Depends(get_current_user),
 ):
+    if not body.question.strip() or len(body.question) > 4000:
+        raise HTTPException(422, "Enter a question of 1 to 4,000 characters.")
+    if body.document_ids and len(body.document_ids) > 5:
+        raise HTTPException(422, "Select at most 5 documents per question.")
     pool = await get_pool()
 
     conv = await pool.fetchrow(
@@ -263,6 +271,8 @@ async def ask_question(
         if count != len(document_ids):
             raise HTTPException(status_code=404, detail="Document not found.")
 
+    limits.questions.check(user_id, settings.questions_per_minute)
+    limits.daily_questions.check(user_id, settings.questions_per_day)
     embed_resp = await _openai.embeddings.create(
         model="text-embedding-3-small",
         input=body.question,
@@ -353,6 +363,8 @@ async def ask_question(
             detail="No documents uploaded yet. Please upload a document first.",
         )
 
+    if sum(len(r["content"].encode()) for r in chunk_rows) > 100_000:
+        raise HTTPException(422, "Too much source text. Narrow your document selection.")
     context = "\n\n---\n\n".join(
         f"[From: {r['filename']}, page {r['page_number']}]\n{r['content']}"
         for r in chunk_rows

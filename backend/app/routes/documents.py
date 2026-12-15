@@ -9,6 +9,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from app import limits
+from app.config import settings
 from app.db.database import get_pool
 from app.db.document_access import CAN_READ_DOCUMENT
 from app.dependencies import get_current_user
@@ -46,6 +48,7 @@ async def upload_document(
     background_tasks: BackgroundTasks,
     user_id: UUID = Depends(get_current_user),
 ):
+    limits.uploads.check(user_id, settings.uploads_per_hour)
     async with read_upload(request) as (file, suffix):
         pool = await get_pool()
         existing = await pool.fetchrow(

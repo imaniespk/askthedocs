@@ -7,7 +7,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field, field_validator
 
+from app import limits
 from app.auth import create_access_token, hash_password, verify_password
+from app.config import settings
 from app.db.database import get_pool
 from app.dependencies import get_current_user
 
@@ -16,6 +18,9 @@ class AuthRoute(APIRoute):
         handler = super().get_route_handler()
 
         async def handle(request: Request):
+            if request.method == "POST":
+                ip = request.client.host if request.client else "unknown"
+                limits.auth_attempts.check(ip, settings.auth_attempts_per_minute)
             try:
                 return await handler(request)
             except RequestValidationError:

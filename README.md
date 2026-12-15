@@ -267,6 +267,22 @@ CORS_ORIGINS	Allowed frontend origins
 MAX_UPLOAD_SIZE_MB	Maximum document upload size
 Production secrets are configured through the hosting platforms and are not stored in the repository.
 
+### Usage limits
+
+Login and registration share 15 attempts per client IP per minute. Configure
+trusted proxy addresses in Uvicorn before relying on forwarded client IPs.
+Each account gets 180 authenticated requests per minute, 10 upload attempts
+per hour and 10 questions per minute with a rolling 100-question daily limit.
+Upload attempts include rejected files. Questions count once authorized for
+embedding, including provider failures. HTTP 429 responses include `Retry-After`
+in seconds. See `backend/.env.example` for configurable defaults.
+
+Each question allows 4,000 characters and five selected documents. Retrieved
+text is limited to 100,000 UTF-8 bytes and answers to 1,024 output tokens.
+Documents exceeding 100 chunks enter the error state before embedding.
+Counters reset on restart and apply separately to each process. Use shared
+counters for multiple workers and independent provider spending controls.
+
 My Contributions
 This application was developed collaboratively as a team project.
 My primary contributions included:
