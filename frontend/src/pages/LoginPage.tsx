@@ -3,10 +3,12 @@ import { useNavigate, useLocation, Link } from 'react-router-dom'
 import axios from 'axios'
 import toast from 'react-hot-toast'
 import client, { API } from '../api/client'
+import { usePendingUpload } from '../upload'
 
 export default function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
+  const { file } = usePendingUpload()
   const redirected = location.state?.reason === 'auth'
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -41,7 +43,7 @@ export default function LoginPage() {
           </div>
         )}
         <h1 className="text-2xl font-bold text-gray-900 mb-1">Sign in</h1>
-        <p className="text-sm text-gray-500 mb-6">Welcome back to AskTheDocs</p>
+        <p className="text-sm text-gray-500 mb-6 break-all">{file ? 'Sign in to continue with ' + file.name : 'Welcome back to AskTheDocs'}</p>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>

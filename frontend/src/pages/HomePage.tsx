@@ -1,111 +1,202 @@
-import { useNavigate } from 'react-router-dom'
+import { useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import client, { API } from '../api/client'
+import {
+  ArrowUpRight,
+  CloudUpload,
+  FileText,
+  X,
+  ArrowRight,
+  BookOpen,
+  MessagesSquare,
+  Layers,
+  Files,
+} from 'lucide-react'
+import toast from 'react-hot-toast'
+import client from '../api/client'
+import { usePendingUpload } from '../upload'
 
-type Stats = {
-  documents_uploaded: number
-  questions_asked: number
-  total_chunks: number
-  conversations: number
-}
-
-type StatCardProps = {
-  label: string
-  value: number
-  icon: React.ReactNode
-}
-
-function StatCard({ label, value, icon }: StatCardProps) {
+const examples = [
+  {
+    title: 'National Parks Guide',
+    kind: 'PDF',
+    topic: 'Travel',
+    lines: [
+      [
+        'When is the best time to visit?',
+        'September offers quieter trails and mild weather.',
+        'By September, summer crowds have thinned and daytime temperatures remain mild. Higher trails may close after the first snowfall.',
+      ],
+      [
+        'What should I pack?',
+        'Bring layers, water and a paper map.',
+        'A day pack should contain warm layers, two liters of water, and a paper map. Phone reception is limited beyond the visitor center.',
+      ],
+    ],
+  },
+  {
+    title: 'Research Proposal',
+    kind: 'DOCX',
+    topic: 'Academic',
+    lines: [
+      [
+        'What is the research question?',
+        'The study asks whether urban tree cover reduces summer heat.',
+        'We aim to quantify how neighborhood canopy cover affects street-level temperatures during summer heat waves.',
+      ],
+      [
+        'How will data be collected?',
+        'Sensors will measure temperature across twelve neighborhoods.',
+        'The team will place sensors in twelve neighborhoods and record temperatures every fifteen minutes.',
+      ],
+    ],
+  },
+  {
+    title: 'Product Team Notes',
+    kind: 'TXT',
+    topic: 'Meeting',
+    lines: [
+      [
+        'What decisions were made?',
+        'The team chose to release search first and postpone tags.',
+        'Decision: ship the new search experience this month. Move custom tags to the next release.',
+      ],
+      [
+        'Who owns the next steps?',
+        'Maya owns design and Jordan owns testing.',
+        'Maya will finalize the search layout on Tuesday. Jordan will run accessibility checks on Friday.',
+      ],
+    ],
+  },
+]
+function Sample({ sample }: { sample: (typeof examples)[number] }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [index, setIndex] = useState(0)
+  const [, answer, source] = sample.lines[index]
   return (
-    <div className="bg-white border border-gray-200 rounded-xl px-6 py-5 flex items-center gap-4">
-      <div className="w-10 h-10 rounded-lg bg-indigo-50 flex items-center justify-center text-indigo-600 flex-shrink-0">
-        {icon}
-      </div>
-      <div>
-        <p className="text-2xl font-bold text-gray-900">{value.toLocaleString()}</p>
-        <p className="text-sm text-gray-500">{label}</p>
-      </div>
-    </div>
+    <>
+      <button className="example" onClick={() => dialog.current?.showModal()}>
+        <span className={'filemark ' + sample.kind}>
+          <FileText size={23} />
+        </span>
+        <span>
+          <b>{sample.title}</b>
+          <small>
+            {sample.kind} · {sample.topic}
+          </small>
+        </span>
+        <ArrowUpRight size={18} />
+      </button>
+      <dialog ref={dialog} className="sample" aria-label={sample.title}>
+        <button className="float-right" aria-label="Close sample" onClick={() => dialog.current?.close()}>
+          <X />
+        </button>
+        <small>Sample Q&amp;A · {sample.kind}</small>
+        <h2>{sample.title}</h2>
+        {sample.lines.map(([question], i) => (
+          <button className="question" key={question} aria-pressed={index === i} onClick={() => setIndex(i)}>
+            {question}
+            <ArrowRight size={16} />
+          </button>
+        ))}
+        <section aria-live="polite">
+          <p>{answer}</p>
+          <blockquote>
+            <b>Source excerpt</b>
+            {source}
+          </blockquote>
+        </section>
+      </dialog>
+    </>
   )
 }
-
 export default function HomePage() {
   const navigate = useNavigate()
-  const isLoggedIn = Boolean(localStorage.getItem('token'))
-
-  const { data: stats } = useQuery<Stats>({
+  const signed = Boolean(localStorage.getItem('token'))
+  const { setFile } = usePendingUpload()
+  const picker = useRef<HTMLInputElement>(null)
+  const [drag, setDrag] = useState(false)
+  const { data: stats } = useQuery({
     queryKey: ['stats'],
-    queryFn: () => client.get(`${API}/auth/me/stats`).then(r => r.data),
-    enabled: isLoggedIn,
+    enabled: signed,
+    queryFn: () => client.get('/auth/me/stats').then((r) => r.data),
   })
-
+  function choose(files: FileList | null) {
+    if (!files?.length) return
+    if (files.length !== 1 || !/\.(pdf|txt|docx)$/i.test(files[0].name))
+      return toast.error('Choose one PDF, DOCX or TXT file.')
+    setFile(files[0])
+    navigate(signed ? '/documents' : '/login')
+  }
   return (
-    <div className="max-w-2xl mx-auto px-8 py-16 text-center">
-      <h1 className="text-4xl font-bold text-gray-900 mb-4">AskTheDocs</h1>
-      <p className="text-lg text-gray-500 mb-3 leading-relaxed">
-        Upload your documents — PDFs, Word files, or plain text — and ask questions in plain English.
-      </p>
-      <p className="text-base text-gray-400 mb-10">
-          Review source excerpts alongside answers, with page numbers for PDFs.
-      </p>
-      <div className="flex justify-center gap-4 mb-12">
+    <div className="home">
+      <section className="valley">
+        <h1>
+          Ask your <em>documents.</em>
+        </h1>
+        <p>Get answers from your files, with sources you can check.</p>
+        <input
+          hidden
+          type="file"
+          ref={picker}
+          accept=".pdf,.txt,.docx"
+          onChange={(e) => {
+            choose(e.target.files)
+            e.target.value = ''
+          }}
+        />
         <button
-          onClick={() => navigate('/documents')}
-          className="px-6 py-3 bg-indigo-600 text-white font-medium rounded-lg hover:bg-indigo-700 transition-colors"
+          className={'drop ' + (drag ? 'drag' : '')}
+          onClick={() => picker.current?.click()}
+          onDragOver={(e) => {
+            e.preventDefault()
+            setDrag(true)
+          }}
+          onDragLeave={() => setDrag(false)}
+          onDrop={(e) => {
+            e.preventDefault()
+            setDrag(false)
+            choose(e.dataTransfer.files)
+          }}
         >
-          Get Started
+          <CloudUpload size={36} strokeWidth={1.6} />
+          <strong>{drag ? 'Drop your document here' : 'Drag and drop a document'}</strong>
+          <span>
+            or <u>browse files</u>
+          </span>
+          <small>PDF, DOCX or TXT · Up to 10 MB</small>
         </button>
-        <button
-          onClick={() => navigate('/chat')}
-          className="px-6 py-3 border border-gray-300 text-gray-700 font-medium rounded-lg hover:bg-gray-100 transition-colors"
-        >
-          Go to Chat
-        </button>
-      </div>
-
-      {isLoggedIn && stats && (
-        <div>
-          <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-4">Your stats</p>
-          <div className="grid grid-cols-2 gap-3 text-left">
-            <StatCard
-              label="Documents uploaded"
-              value={stats.documents_uploaded}
-              icon={
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                </svg>
-              }
-            />
-            <StatCard
-              label="Questions asked"
-              value={stats.questions_asked}
-              icon={
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
-                </svg>
-              }
-            />
-            <StatCard
-              label="Text chunks indexed"
-              value={stats.total_chunks}
-              icon={
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 10h16M4 14h8" />
-                </svg>
-              }
-            />
-            <StatCard
-              label="Conversations"
-              value={stats.conversations}
-              icon={
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M17 8h2a2 2 0 012 2v6a2 2 0 01-2 2h-2v4l-4-4H9a1.994 1.994 0 01-1.414-.586m0 0L11 14h4a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2v4l.586-.586z" />
-                </svg>
-              }
-            />
+        {signed && (
+          <Link className="action" to="/documents">
+            My documents <ArrowRight size={16} />
+          </Link>
+        )}
+      </section>
+      <section className="samples">
+        <h2>{signed ? 'Your workspace' : 'Try a sample document'}</h2>
+        {signed && stats ? (
+          <div className="counts">
+            {[
+              [Files, 'Uploads', stats.documents_uploaded],
+              [BookOpen, 'Questions', stats.questions_asked],
+              [Layers, 'Chunks', stats.total_chunks],
+              [MessagesSquare, 'Chats', stats.conversations],
+            ].map(([Icon, label, value]) => (
+              <Link to={label === 'Uploads' || label === 'Chunks' ? '/documents' : '/chat'} key={label}>
+                <Icon size={20} />
+                <b>{value}</b>
+                {label}
+              </Link>
+            ))}
           </div>
-        </div>
-      )}
+        ) : (
+          <div className="examples">
+            {examples.map((sample) => (
+              <Sample key={sample.kind} sample={sample} />
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   )
 }

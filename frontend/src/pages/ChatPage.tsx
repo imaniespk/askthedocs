@@ -2,6 +2,8 @@ import { useState, useRef, useEffect } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import DOMPurify from 'dompurify'
 import axios from 'axios'
+import { useLocation } from 'react-router-dom'
+import { History, PanelRight, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import client, { API } from '../api/client'
 
@@ -38,7 +40,10 @@ function MessageText({ text }: { text: string }) {
     return (
       <p>
         {lines.map((line, i) => (
-          <span key={i}>{line}{i < lines.length - 1 && <br />}</span>
+          <span key={i}>
+            {line}
+            {i < lines.length - 1 && <br />}
+          </span>
         ))}
       </p>
     )
@@ -50,7 +55,10 @@ function MessageText({ text }: { text: string }) {
         return (
           <p key={i}>
             {lines.map((line, j) => (
-              <span key={j}>{line}{j < lines.length - 1 && <br />}</span>
+              <span key={j}>
+                {line}
+                {j < lines.length - 1 && <br />}
+              </span>
             ))}
           </p>
         )
@@ -64,28 +72,38 @@ function SourcesBlock({ sources }: { sources: Source[] }) {
   return (
     <div className="max-w-[85%] mt-1.5">
       <button
-        onClick={() => setOpen(o => !o)}
+        onClick={() => setOpen((o) => !o)}
         className="flex items-center gap-1.5 text-xs text-gray-400 hover:text-gray-500 transition-colors select-none"
       >
         <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          <path
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+          />
         </svg>
         {sources.length} source{sources.length > 1 ? 's' : ''}
-        <svg className={`w-3 h-3 transition-transform ${open ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+        <svg
+          className={`w-3 h-3 transition-transform ${open ? 'rotate-180' : ''}`}
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          strokeWidth={2.5}
+        >
           <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
         </svg>
       </button>
       {open && (
         <div className="mt-2 space-y-2">
-          {sources.slice(0, 3).map(s => (
+          {sources.map((s) => (
             <div key={s.chunk_id} className="border-l-2 border-indigo-200 pl-3 py-0.5">
               <p className="text-xs font-medium text-gray-600 truncate">
                 {s.filename}
-                <span className="text-gray-400 font-normal"> · p.{s.page_number}</span>
+                {s.filename.toLowerCase().endsWith('.pdf') && (
+                  <span className="text-gray-500 font-normal"> · p.{s.page_number}</span>
+                )}
               </p>
-              <p className="text-xs text-gray-400 italic line-clamp-2 mt-0.5">
-                &ldquo;{s.content.trim().slice(0, 160)}{s.content.length > 160 ? '…' : ''}&rdquo;
-              </p>
+              <p className="text-xs text-gray-400 italic line-clamp-2 mt-0.5">{s.content.trim()}</p>
             </div>
           ))}
         </div>
@@ -96,31 +114,40 @@ function SourcesBlock({ sources }: { sources: Source[] }) {
 
 type PreviewState =
   | { type: 'loading' }
-  | { type: 'pdf'; url: string }
+  | { type: 'pdf'; blob: Blob }
   | { type: 'txt'; content: string }
   | { type: 'docx'; html: string }
   | { type: 'error' }
 
+function PdfPreview({ blob }: { blob: Blob }) {
+  const frame = useRef<HTMLIFrameElement>(null)
+  useEffect(() => {
+    const url = URL.createObjectURL(blob)
+    if (frame.current) frame.current.src = url
+    return () => URL.revokeObjectURL(url)
+  }, [blob])
+  return <iframe ref={frame} title="PDF preview" className="w-full h-full border-0" />
+}
+
 export default function ChatPage() {
+  const initialDoc = useLocation().state?.documentId as string | undefined
+  const [panel, setPanel] = useState<'history' | 'preview' | null>(null)
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [conversations, setConversations] = useState<Conversation[]>([])
-  const [selectedDocs, setSelectedDocs] = useState<Set<string>>(new Set())
+  const [selectedDocs, setSelectedDocs] = useState<Set<string>>(() => new Set(initialDoc ? [initialDoc] : []))
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
-  const [previewDoc, setPreviewDoc] = useState<Document | null>(null)
   const [pinnedPreviewId, setPinnedPreviewId] = useState<string | null>(null)
-  const [preview, setPreview] = useState<PreviewState | null>(null)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const bottomRef = useRef<HTMLDivElement>(null)
-  const pdfBlobRef = useRef<string | null>(null)
 
   const { data: documents = [] } = useQuery<Document[]>({
     queryKey: ['documents'],
-    queryFn: () => client.get(`${API}/documents/`).then(r => r.data),
+    queryFn: () => client.get(`${API}/documents/`).then((r) => r.data),
   })
 
-  const readyDocs = documents.filter(d => d.status === 'ready')
+  const readyDocs = documents.filter((d) => d.status === 'ready')
 
   // Load conversation history on mount
   useEffect(() => {
@@ -129,7 +156,7 @@ export default function ChatPage() {
         const res = await client.get(`${API}/conversations/`)
         const convs: Conversation[] = res.data
         setConversations(convs)
-        if (convs.length > 0) {
+        if (!initialDoc && convs.length > 0) {
           const latest = convs[0]
           await switchConversation(latest.id)
         }
@@ -138,68 +165,35 @@ export default function ChatPage() {
       }
     }
     loadHistory()
-  }, [])
+  }, [initialDoc])
 
-  // Update previewDoc when selectedDocs or pinnedPreviewId changes
-  useEffect(() => {
-    const ids = Array.from(selectedDocs)
-    if (ids.length === 0) {
-      setPreviewDoc(null)
-      setPinnedPreviewId(null)
-      return
-    }
-    // Use pinned doc if it's still selected, otherwise fall back to first
-    const targetId = pinnedPreviewId && selectedDocs.has(pinnedPreviewId) ? pinnedPreviewId : ids[0]
-    const doc = readyDocs.find(d => d.id === targetId) ?? null
-    setPreviewDoc(doc)
-  }, [selectedDocs, documents, pinnedPreviewId])
-
-  // Fetch preview content when previewDoc changes
-  useEffect(() => {
-    if (!previewDoc) {
-      setPreview(null)
-      return
-    }
-    setPreview({ type: 'loading' })
-
-    const ext = previewDoc.filename.split('.').pop()?.toLowerCase()
-
-    if (pdfBlobRef.current) {
-      URL.revokeObjectURL(pdfBlobRef.current)
-      pdfBlobRef.current = null
-    }
-
-    if (ext === 'pdf') {
-      client
-        .get(`${API}/documents/${previewDoc.id}/file`, { responseType: 'blob' })
-        .then(res => {
-          const url = URL.createObjectURL(res.data)
-          pdfBlobRef.current = url
-          setPreview({ type: 'pdf', url })
-        })
-        .catch(() => setPreview({ type: 'error' }))
-    } else if (ext === 'docx') {
-      client
-        .get(`${API}/documents/${previewDoc.id}/content`)
-        .then(res => {
-          const clean = DOMPurify.sanitize(res.data.content as string)
-          setPreview({ type: 'docx', html: clean })
-        })
-        .catch(() => setPreview({ type: 'error' }))
-    } else {
-      client
-        .get(`${API}/documents/${previewDoc.id}/file`, { responseType: 'text' })
-        .then(res => setPreview({ type: 'txt', content: res.data as string }))
-        .catch(() => setPreview({ type: 'error' }))
-    }
-
-    return () => {
-      if (pdfBlobRef.current) {
-        URL.revokeObjectURL(pdfBlobRef.current)
-        pdfBlobRef.current = null
+  const targetId =
+    pinnedPreviewId && selectedDocs.has(pinnedPreviewId)
+      ? pinnedPreviewId
+      : selectedDocs.values().next().value
+  const previewDoc = readyDocs.find((doc) => doc.id === targetId)
+  const previewQuery = useQuery({
+    queryKey: ['preview', previewDoc?.id],
+    enabled: !!previewDoc,
+    gcTime: 0,
+    retry: false,
+    queryFn: async ({ signal }): Promise<PreviewState> => {
+      if (!previewDoc) throw new Error('No file selected')
+      const base = API + '/documents/' + previewDoc.id
+      const ext = previewDoc.filename.split('.').pop()?.toLowerCase()
+      if (ext === 'docx') {
+        const result = await client.get(base + '/content', { signal })
+        return { type: 'docx', html: DOMPurify.sanitize(result.data.content as string) }
       }
-    }
-  }, [previewDoc?.id])
+      if (ext === 'pdf') {
+        const result = await client.get(base + '/file', { signal, responseType: 'blob' })
+        return { type: 'pdf', blob: result.data }
+      }
+      const result = await client.get(base + '/file', { signal, responseType: 'text' })
+      return { type: 'txt', content: result.data }
+    },
+  })
+  const preview: PreviewState = previewQuery.data ?? { type: previewQuery.isError ? 'error' : 'loading' }
 
   const ask = useMutation({
     mutationFn: async ({ question }: { question: string; messageId: string }) => {
@@ -208,15 +202,15 @@ export default function ChatPage() {
         const res = await client.post(`${API}/conversations/`)
         convId = res.data.id
         setConversationId(convId)
-        setConversations(prev => [{ ...res.data, title: question.slice(0, 60) }, ...prev])
+        setConversations((prev) => [{ ...res.data, title: question.slice(0, 60) }, ...prev])
       }
       const body: { question: string; document_ids?: string[] } = { question }
       if (selectedDocs.size > 0) body.document_ids = Array.from(selectedDocs)
       const res = await client.post(`${API}/conversations/${convId}/messages`, body)
       return res.data
     },
-    onSuccess: data => {
-      setMessages(prev => [
+    onSuccess: (data) => {
+      setMessages((prev) => [
         ...prev,
         { id: data.id, role: 'assistant', text: data.content, sources: data.sources },
       ])
@@ -224,22 +218,25 @@ export default function ChatPage() {
     onError: (error, { question, messageId }) => {
       const detail = axios.isAxiosError(error) ? error.response?.data?.detail : undefined
       toast.error(typeof detail === 'string' ? detail : 'Could not send question. Please try again.')
-      setMessages(prev => prev.filter(message => message.id !== messageId))
-      setInput(current => current || question)
+      setMessages((prev) => prev.filter((message) => message.id !== messageId))
+      setInput((current) => current || question)
     },
   })
 
   async function switchConversation(id: string) {
+    setPanel(null)
     try {
       const res = await client.get(`${API}/conversations/${id}/messages`)
       setConversationId(id)
       setMessages(
-        res.data.map((m: { id: string; role: 'user' | 'assistant'; content: string; sources?: Source[] }) => ({
-          id: m.id,
-          role: m.role,
-          text: m.content,
-          sources: m.sources ?? [],
-        }))
+        res.data.map(
+          (m: { id: string; role: 'user' | 'assistant'; content: string; sources?: Source[] }) => ({
+            id: m.id,
+            role: m.role,
+            text: m.content,
+            sources: m.sources ?? [],
+          }),
+        ),
       )
     } catch {
       setConversationId(id)
@@ -248,6 +245,7 @@ export default function ChatPage() {
   }
 
   function startNewConversation() {
+    setPanel(null)
     setConversationId(null)
     setMessages([])
   }
@@ -256,7 +254,7 @@ export default function ChatPage() {
     if (!newTitle.trim()) return
     try {
       const res = await client.patch(`${API}/conversations/${id}/title`, { title: newTitle.trim() })
-      setConversations(prev => prev.map(c => c.id === id ? { ...c, title: res.data.title } : c))
+      setConversations((prev) => prev.map((c) => (c.id === id ? { ...c, title: res.data.title } : c)))
     } catch {
       // ignore
     } finally {
@@ -265,9 +263,10 @@ export default function ChatPage() {
   }
 
   async function handleDeleteConversation(id: string) {
+    if (!window.confirm('Delete this conversation?')) return
     try {
       await client.delete(`${API}/conversations/${id}`)
-      setConversations(prev => prev.filter(c => c.id !== id))
+      setConversations((prev) => prev.filter((c) => c.id !== id))
       if (conversationId === id) {
         setConversationId(null)
         setMessages([])
@@ -297,7 +296,7 @@ export default function ChatPage() {
     const text = input.trim()
     if (!text || ask.isPending) return
     const messageId = crypto.randomUUID()
-    setMessages(prev => [...prev, { id: messageId, role: 'user', text }])
+    setMessages((prev) => [...prev, { id: messageId, role: 'user', text }])
     setInput('')
     ask.mutate({ question: text, messageId })
   }
@@ -307,9 +306,10 @@ export default function ChatPage() {
   }
 
   function toggleDoc(id: string) {
-    setSelectedDocs(prev => {
+    setSelectedDocs((prev) => {
       const next = new Set(prev)
-      next.has(id) ? next.delete(id) : next.add(id)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
       return next
     })
   }
@@ -319,7 +319,22 @@ export default function ChatPage() {
   }, [messages])
 
   return (
-    <div className="flex flex-1 overflow-hidden bg-gray-50">
+    <div className="chatspace flex flex-1 min-h-0 overflow-hidden bg-gray-50" data-panel={panel}>
+      <div className="chattools">
+        <button onClick={() => setPanel(panel === 'history' ? null : 'history')}>
+          <History size={16} /> History
+        </button>
+        {previewDoc && (
+          <button onClick={() => setPanel(panel === 'preview' ? null : 'preview')}>
+            <PanelRight size={16} /> Preview
+          </button>
+        )}
+        {panel && (
+          <button aria-label="Close panel" onClick={() => setPanel(null)}>
+            <X size={16} />
+          </button>
+        )}
+      </div>
 
       {/* Conversation sidebar */}
       <aside className="w-44 flex-shrink-0 bg-white border-r border-gray-200 flex flex-col">
@@ -328,7 +343,13 @@ export default function ChatPage() {
             onClick={startNewConversation}
             className="w-full text-left text-xs font-semibold text-indigo-600 hover:text-indigo-700 flex items-center gap-1.5"
           >
-            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+            <svg
+              className="w-3.5 h-3.5"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              strokeWidth={2.5}
+            >
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
             </svg>
             New chat
@@ -338,7 +359,7 @@ export default function ChatPage() {
           {conversations.length === 0 ? (
             <p className="px-3 py-4 text-xs text-gray-400">No past conversations.</p>
           ) : (
-            conversations.map(conv => (
+            conversations.map((conv) => (
               <div
                 key={conv.id}
                 className={`group relative flex items-center px-3 py-2 text-xs transition-colors ${
@@ -351,9 +372,9 @@ export default function ChatPage() {
                   <input
                     autoFocus
                     value={renameValue}
-                    onChange={e => setRenameValue(e.target.value)}
+                    onChange={(e) => setRenameValue(e.target.value)}
                     onBlur={() => handleRename(conv.id, renameValue)}
-                    onKeyDown={e => {
+                    onKeyDown={(e) => {
                       if (e.key === 'Enter') handleRename(conv.id, renameValue)
                       if (e.key === 'Escape') setRenamingId(null)
                     }}
@@ -370,7 +391,7 @@ export default function ChatPage() {
                 {renamingId !== conv.id && (
                   <div className="hidden group-hover:flex items-center gap-1 ml-1 shrink-0">
                     <button
-                      onClick={e => {
+                      onClick={(e) => {
                         e.stopPropagation()
                         setRenamingId(conv.id)
                         setRenameValue(conv.title ?? '')
@@ -378,26 +399,62 @@ export default function ChatPage() {
                       title="Rename"
                       className="text-gray-400 hover:text-indigo-600 transition-colors"
                     >
-                      <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536M9 13l6.586-6.586a2 2 0 012.828 2.828L11.828 15.828a2 2 0 01-1.414.586H9v-2a2 2 0 01.586-1.414z" />
+                      <svg
+                        className="w-3 h-3"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                        strokeWidth={2}
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          d="M15.232 5.232l3.536 3.536M9 13l6.586-6.586a2 2 0 012.828 2.828L11.828 15.828a2 2 0 01-1.414.586H9v-2a2 2 0 01.586-1.414z"
+                        />
                       </svg>
                     </button>
                     <button
-                      onClick={e => { e.stopPropagation(); handleExport(conv.id) }}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        handleExport(conv.id)
+                      }}
                       title="Export"
                       className="text-gray-400 hover:text-green-600 transition-colors"
                     >
-                      <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                      <svg
+                        className="w-3 h-3"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                        strokeWidth={2}
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
+                        />
                       </svg>
                     </button>
                     <button
-                      onClick={e => { e.stopPropagation(); handleDeleteConversation(conv.id) }}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        handleDeleteConversation(conv.id)
+                      }}
                       title="Delete"
                       className="text-gray-400 hover:text-red-500 transition-colors"
                     >
-                      <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                      <svg
+                        className="w-3 h-3"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                        strokeWidth={2}
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                        />
                       </svg>
                     </button>
                   </div>
@@ -410,14 +467,20 @@ export default function ChatPage() {
 
       {/* Document preview panel */}
       {previewDoc && (
-        <div className="w-2/5 flex-shrink-0 bg-white border-r border-gray-200 flex flex-col">
+        <div className="filepreview w-2/5 flex-shrink-0 bg-white border-r border-gray-200 flex flex-col">
           <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
             <div className="min-w-0">
               <p className="text-xs font-semibold text-gray-700 truncate">{previewDoc.filename}</p>
               <p className="text-xs text-gray-400">Preview</p>
             </div>
             <button
-              onClick={() => setSelectedDocs(prev => { const n = new Set(prev); n.delete(previewDoc.id); return n })}
+              onClick={() =>
+                setSelectedDocs((prev) => {
+                  const n = new Set(prev)
+                  n.delete(previewDoc.id)
+                  return n
+                })
+              }
               className="ml-2 text-gray-400 hover:text-gray-600 flex-shrink-0"
               title="Close preview"
             >
@@ -432,9 +495,7 @@ export default function ChatPage() {
                 <span className="w-5 h-5 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
               </div>
             )}
-            {preview?.type === 'pdf' && (
-              <iframe src={preview.url} className="w-full h-full border-0" title={previewDoc.filename} />
-            )}
+            {preview?.type === 'pdf' && <PdfPreview blob={preview.blob} />}
             {preview?.type === 'txt' && (
               <pre className="p-4 text-xs text-gray-700 font-mono overflow-auto h-full whitespace-pre-wrap leading-relaxed">
                 {preview.content}
@@ -448,11 +509,23 @@ export default function ChatPage() {
             )}
             {preview?.type === 'error' && (
               <div className="flex flex-col items-center justify-center h-full text-center px-6">
-                <svg className="w-8 h-8 text-gray-300 mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                <svg
+                  className="w-8 h-8 text-gray-300 mb-3"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={1.5}
+                    d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                  />
                 </svg>
                 <p className="text-sm text-gray-500">Preview not available</p>
-                <p className="text-xs text-gray-400 mt-1">Delete this document and re-upload it to restore preview.</p>
+                <p className="text-xs text-gray-400 mt-1">
+                  Delete this document and re-upload it to restore preview.
+                </p>
               </div>
             )}
           </div>
@@ -461,14 +534,13 @@ export default function ChatPage() {
 
       {/* Chat panel */}
       <div className="flex-1 flex flex-col min-w-0">
-
         {/* Document selector */}
         {readyDocs.length > 0 && (
           <div className="px-4 py-2.5 bg-white border-b border-gray-200 flex items-center gap-3 flex-wrap">
             <span className="text-xs text-gray-400 font-medium shrink-0">
-              {selectedDocs.size === 0 ? 'All docs' : `${selectedDocs.size} selected`}
+              {selectedDocs.size === 0 ? 'My documents' : `${selectedDocs.size} selected`}
             </span>
-            {readyDocs.map(doc => {
+            {readyDocs.map((doc) => {
               const isSelected = selectedDocs.has(doc.id)
               const isPreviewing = previewDoc?.id === doc.id
               return (
@@ -482,7 +554,11 @@ export default function ChatPage() {
                   <button
                     onClick={() => {
                       if (!isSelected) {
-                        setSelectedDocs(prev => { const n = new Set(prev); n.add(doc.id); return n })
+                        setSelectedDocs((prev) => {
+                          const n = new Set(prev)
+                          n.add(doc.id)
+                          return n
+                        })
                       }
                       setPinnedPreviewId(doc.id)
                     }}
@@ -505,14 +581,27 @@ export default function ChatPage() {
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
           {messages.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-full text-center">
-              <svg className="w-10 h-10 text-gray-200 mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+              <svg
+                className="w-10 h-10 text-gray-200 mb-3"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={1.5}
+                  d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"
+                />
               </svg>
               <p className="text-sm text-gray-400">Ask a question about your documents.</p>
             </div>
           ) : (
-            messages.map(msg => (
-              <div key={msg.id} className={`flex flex-col gap-1 ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
+            messages.map((msg) => (
+              <div
+                key={msg.id}
+                className={`flex flex-col gap-1 ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
+              >
                 <div
                   className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed max-w-[85%] ${
                     msg.role === 'user'
@@ -522,9 +611,7 @@ export default function ChatPage() {
                 >
                   {msg.role === 'assistant' ? <MessageText text={msg.text} /> : msg.text}
                 </div>
-                {msg.sources && msg.sources.length > 0 && (
-                  <SourcesBlock sources={msg.sources} />
-                )}
+                {msg.sources && msg.sources.length > 0 && <SourcesBlock sources={msg.sources} />}
               </div>
             ))
           )}
@@ -544,7 +631,7 @@ export default function ChatPage() {
           <input
             type="text"
             value={input}
-            onChange={e => setInput(e.target.value)}
+            onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="Ask a question about your documents…"
             className="flex-1 px-4 py-2.5 text-sm border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-gray-50 focus:bg-white transition-colors"
