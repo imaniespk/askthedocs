@@ -1,9 +1,9 @@
 import asyncio
 from uuid import UUID
 
-import google.generativeai as genai
+from google import genai
 from fastapi import APIRouter, Depends, HTTPException
-from openai import APIStatusError, AsyncOpenAI, RateLimitError
+from openai import APIConnectionError, APIStatusError, AsyncOpenAI
 from pydantic import BaseModel
 
 from app import limits
@@ -15,26 +15,50 @@ from app.dependencies import get_current_user
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
 _openai = AsyncOpenAI(api_key=settings.openai_api_key)
+ANSWER_UNAVAILABLE = "Unable to generate an answer. Please try again later."
+
+
+async def _gemini_answer(prompt: str) -> str:
+    try:
+        async with asyncio.timeout(30):
+            async with genai.Client(api_key=settings.gemini_api_key).aio as client:
+                response = await client.models.generate_content(
+                    model=settings.gemini_model,
+                    contents=prompt,
+                    config={"max_output_tokens": 1024},
+                )
+                answer = (response.text or "").strip()
+    except Exception:
+        # Provider errors can contain sensitive request details.
+        raise HTTPException(503, ANSWER_UNAVAILABLE) from None
+    if not answer:
+        raise HTTPException(502, ANSWER_UNAVAILABLE)
+    return answer
 
 
 async def _generate_answer(prompt: str) -> str:
     try:
-        completion = await _openai.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.2,
-            max_tokens=1024,
-        )
-        return completion.choices[0].message.content.strip()
-    except (RateLimitError, APIStatusError):
-        if not settings.gemini_api_key:
-            raise
-        genai.configure(api_key=settings.gemini_api_key)
-        model = genai.GenerativeModel("gemini-1.5-flash")
-        response = await asyncio.to_thread(
-            model.generate_content, prompt, generation_config={"max_output_tokens": 1024}
-        )
-        return response.text.strip()
+        async with asyncio.timeout(30):
+            completion = await _openai.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.2,
+                max_tokens=1024,
+            )
+    except APIStatusError as exc:
+        if exc.status_code not in (408, 429) and exc.status_code < 500:
+            raise HTTPException(502, ANSWER_UNAVAILABLE) from None
+    except (APIConnectionError, TimeoutError):
+        pass
+    else:
+        answer = completion.choices[0].message.content if completion.choices else None
+        if not answer or not answer.strip():
+            raise HTTPException(502, ANSWER_UNAVAILABLE)
+        return answer.strip()
+
+    if not settings.gemini_api_key.strip():
+        raise HTTPException(503, ANSWER_UNAVAILABLE)
+    return await _gemini_answer(prompt)
 
 TOP_K = 3
 

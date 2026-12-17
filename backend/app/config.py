@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     max_chunks_per_document: PositiveInt = 100
     openai_api_key: str = Field(repr=False)
     gemini_api_key: str = Field(default="", repr=False)
+    gemini_model: str = Field(default="gemini-3.5-flash-lite", min_length=1)
     jwt_secret: str = Field(repr=False)
     jwt_expire_minutes: PositiveInt = 60
 

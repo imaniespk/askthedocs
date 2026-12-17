@@ -16,7 +16,7 @@ mammoth==1.13.1
 # Provider clients
 openai==1.109.1
 httpx==0.28.1
-google-generativeai==0.8.3
+google-genai==3.11.1
 
 # Authentication
 email-validator==2.3.0

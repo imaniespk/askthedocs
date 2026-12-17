@@ -114,7 +114,12 @@ The most relevant document chunks are selected as context for the language model
 7. AI Response
 The selected chunks are provided to the language model along with the user's question.
 The application generates an answer based on the retrieved document content and returns relevant source citations.
-Gemini is available as a fallback when the primary AI provider is unavailable.
+OpenAI handles all embeddings. For answer generation only, setting `GEMINI_API_KEY`
+allows the backend to send the question and retrieved excerpts to Google after
+OpenAI connection failures, timeouts, rate limits or server errors. Leave it
+unset to disable this data transfer. On Render, add the optional secret in the
+service environment. `GEMINI_MODEL` defaults to `gemini-3.5-flash-lite`.
+Each provider has a 30-second answer-generation deadline.
 
 Retrieval-Augmented Generation Flow
 Document Upload
@@ -194,7 +199,7 @@ Make sure you have:
 * Node.js and npm
 * PostgreSQL/Supabase database
 * OpenAI API key
-* Gemini API key
+* Optional Gemini API key for answer generation fallback
 
 1. Clone the Repository
 git clone https://github.com/imaniespk/askthedocs.git
