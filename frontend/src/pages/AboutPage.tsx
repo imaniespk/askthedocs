@@ -41,7 +41,7 @@ export default function AboutPage() {
         </li>
         <li className="flex gap-3">
           <span className="flex-shrink-0 w-6 h-6 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-semibold text-xs">4</span>
-          <span>The top matching chunks are sent to GPT-4o-mini, which generates a grounded answer with source citations.</span>
+          <span>GPT-4o-mini generates an answer from the retrieved excerpts. Gemini can handle certain provider failures when enabled. The app displays the excerpts as sources.</span>
         </li>
       </ol>
 

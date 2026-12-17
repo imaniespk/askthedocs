@@ -1,4 +1,4 @@
--- Run this once in the Supabase SQL editor before Week 2
+-- Partial base schema. See README.md for the required users and ownership fields.
 
 -- Enable the pgvector extension (makes the vector type available)
 CREATE EXTENSION IF NOT EXISTS vector;

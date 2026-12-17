@@ -46,7 +46,7 @@ export default function HomePage() {
         Upload your documents — PDFs, Word files, or plain text — and ask questions in plain English.
       </p>
       <p className="text-base text-gray-400 mb-10">
-        Answers are grounded in your documents with citations pointing back to the exact page and paragraph.
+          Review source excerpts alongside answers, with page numbers for PDFs.
       </p>
       <div className="flex justify-center gap-4 mb-12">
         <button

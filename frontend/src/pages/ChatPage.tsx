@@ -134,7 +134,7 @@ export default function ChatPage() {
           await switchConversation(latest.id)
         }
       } catch {
-        // endpoint not yet available — start fresh
+        toast.error('Could not load conversation history.')
       }
     }
     loadHistory()

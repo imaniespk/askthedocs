@@ -1,4 +1,4 @@
--- Week 8: Class Groups
+-- Group sharing requires the users and documents tables.
 
 CREATE TABLE IF NOT EXISTS groups (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),

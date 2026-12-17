@@ -1,276 +1,92 @@
-AskTheDocs
-AskTheDocs is a full-stack AI-powered document question-answering application that allows users to upload documents and ask questions about their content using natural language.
-The system processes uploaded documents, splits their content into smaller chunks, generates vector embeddings, and stores them in PostgreSQL using pgvector. When a user asks a question, AskTheDocs retrieves the most relevant document chunks and uses them as context for the language model to generate a grounded response with relevant source citations.
-Academic Team Project AskTheDocs was developed as a team project for the Distributed Computing course at Wright State University.
-Live Application
-Frontend: https://askthedocs-omega.vercel.app/
-Backend: https://askthedocs.onrender.com
+# AskTheDocs
 
-Features
-* User registration and login
-* JWT-based authentication
-* Upload PDF, DOCX, and TXT documents
-* Automatic document text extraction
-* Document chunking and embedding generation
-* Semantic search using PostgreSQL and pgvector
-* Ask questions using natural language
-* AI-generated responses grounded in uploaded documents
-* Relevant source citations with responses
-* OpenAI integration
-* Gemini fallback when the primary AI response fails
-* Conversation history
-* Rename and delete conversations
-* Export conversations as text files
-* User usage statistics
-* Create and join collaboration groups
-* Share documents with group members
-* Ask questions across shared group documents
-* Document ownership and access control
-* Background document processing
-* Document processing status tracking
+Ask questions about PDFs, Word documents, and text files. Compare selected documents, inspect the retrieved passages, and share files with a study group. Conversations can be renamed, exported as text, or deleted.
 
-Technology Stack
-Frontend
-* React
-* TypeScript
-* Vite
-* Vercel
-Backend
-* Python
-* FastAPI
-* AsyncPG
-* Pydantic
-* JWT
-* bcrypt
-Database
-* Supabase
-* PostgreSQL
-* pgvector
-* IVFFlat vector indexing
-AI and Document Processing
-* OpenAI API
-* OpenAI Embeddings
-* Gemini API fallback
-* pdfplumber
-* python-docx
-Deployment
-* Vercel — Frontend
-* Render — Backend
-* Supabase — PostgreSQL database and vector storage
+[Web application](https://askthedocs-omega.vercel.app/) · [API health](https://askthedocs.onrender.com/health) · [Local setup](#local-setup) · [Verification](#verification)
 
-System Architecture
-flowchart TD
-    A[React + TypeScript Frontend] --> B[FastAPI Backend]
+## Project history
 
-    B --> C[Authentication & API Routes]
-    B --> D[Document Processing]
-    B --> E[Conversation & Group Services]
+Manish Sapkota and Sushan Paudel built AskTheDocs for CEG 7370 Distributed Computing at Wright State University in summer 2026. Manish led backend and AI/data development. Sushan led frontend development. The [team page](frontend/src/pages/AboutPage.tsx) and Git history document the original collaboration.
 
-    D --> F[Text Extraction]
-    F --> G[Document Chunking]
-    G --> H[OpenAI Embeddings]
+Manish continues the project independently on `portfolio/production-upgrade`. This branch adds shared document authorization, startup configuration checks, credential validation, bounded uploads, usage limits, and an updated Gemini integration. The deployed application may differ from this branch.
 
-    H --> I[Supabase PostgreSQL + pgvector]
+## How a question gets answered
 
-    C --> I
-    E --> I
+```mermaid
+flowchart LR
+    UI[React and TypeScript] --> API[FastAPI]
+    API -->|Save original| Files[Local uploads]
+    API -->|Schedule| Task[In-process background task]
+    Task -->|Read| Files
+    Task -->|Text chunks| Emb[OpenAI embeddings]
+    API -->|Question| Emb
+    Emb -->|Question vector| API
+    Emb -->|Chunk vectors| Task
+    Task -->|Text and vectors| DB[(PostgreSQL and pgvector)]
+    API -->|Authorized cosine search| DB
+    DB -->|Excerpts| API
+    API -->|Question and excerpts| GPT[OpenAI chat]
+    API -. Optional fallback .-> Gemini[Google Gemini]
+```
 
-    J[User Question] --> B
-    B --> K[Question Embedding]
-    K --> I
+1. **Upload.** The [document route](backend/app/routes/documents.py) checks the file and records its owner. The API returns a pending document while a background task processes it.
+2. **Index.** The [processor](backend/app/worker/processor.py) reads PDF pages, DOCX paragraphs, or UTF-8 text. It splits text into non-overlapping blocks of up to 500 words. OpenAI's `text-embedding-3-small` produces a 1,536-dimensional vector for each block.
+3. **Retrieve.** The [conversation route](backend/app/routes/conversations.py) embeds the question. PostgreSQL ranks chunks by cosine distance. Default search covers the user's own documents. Explicit selections can include files shared through a group. The API also accepts a group scope.
+4. **Generate.** For a single document, default search, or a group, the backend requests up to three matches. For multiple selections it interleaves each document's first chunk and closest matches. It sends that context and the question to `gpt-4o-mini`.
+5. **Review.** The backend saves the messages and returns the answer and source excerpts together. Sources show retrieved context. Check the excerpts before relying on a claim. Only PDFs retain actual page numbers. The generation prompt omits prior conversation turns.
 
-    I --> L[Vector Similarity Search]
-    L --> M[Relevant Document Chunks]
+## Local setup
 
-    M --> N[OpenAI]
-    N --> O[Grounded Answer + Citations]
+Use Python 3.11, Node.js 22.13+ on the 22.x line, npm, and a development PostgreSQL database with pgvector. The commands below assume a macOS or Linux shell.
 
-    N -. Fallback .-> P[Gemini]
-    P --> O
+> **Database prerequisite:** The [base schema](backend/app/db/schema.sql) and [group migration](backend/migrations/week8_groups.sql) are incomplete for a fresh database. An existing development schema must also include `users` with UUID `id`, unique `email`, and `password_hash`, plus `user_id` ownership references on `documents` and `conversations`. The group migration depends on `users`. A complete bootstrap migration is planned.
+>
+> Use a separate development database. Startup marks all documents in the processing state as failed.
 
-How AskTheDocs Works
-1. Document Upload
-A user uploads a supported document:
-* PDF
-* DOCX
-* TXT
-The backend validates the file and creates a document record.
-Uploaded source files are currently stored on the backend filesystem, while document metadata, extracted chunks, embeddings, conversations, messages, users, and group-related data are stored in Supabase PostgreSQL.
-2. Text Extraction
-The backend extracts text using:
-* pdfplumber for PDF files
-* python-docx for DOCX files
-* Native text reading for TXT files
-3. Document Chunking
-Extracted text is divided into smaller chunks so that large documents can be processed and searched efficiently.
-4. Embedding Generation
-Each chunk is converted into a vector embedding using OpenAI's embedding model.
-The embedding and corresponding text chunk are stored in PostgreSQL using the pgvector extension.
-5. User Question
-When the user asks a question, the question is also converted into an embedding.
-6. Semantic Retrieval
-The question embedding is compared with stored document embeddings using vector similarity search.
-The most relevant document chunks are selected as context for the language model.
-7. AI Response
-The selected chunks are provided to the language model along with the user's question.
-The application generates an answer based on the retrieved document content and returns relevant source citations.
-OpenAI handles all embeddings. For answer generation only, setting `GEMINI_API_KEY`
-allows the backend to send the question and retrieved excerpts to Google after
-OpenAI connection failures, timeouts, rate limits or server errors. Leave it
-unset to disable this data transfer. On Render, add the optional secret in the
-service environment. `GEMINI_MODEL` defaults to `gemini-3.5-flash-lite`.
-Each provider has a 30-second answer-generation deadline.
+### Backend
 
-Retrieval-Augmented Generation Flow
-Document Upload
-      ↓
-Text Extraction
-      ↓
-Document Chunking
-      ↓
-Embedding Generation
-      ↓
-Supabase PostgreSQL + pgvector
-      ↓
-      ↓
-User Question
-      ↓
-Question Embedding
-      ↓
-Vector Similarity Search
-      ↓
-Relevant Document Chunks
-      ↓
-LLM Context
-      ↓
-Grounded Answer
-      ↓
-Source Citations
-
-Authentication and Access Control
-AskTheDocs uses JWT-based authentication.
-After successful login, protected requests send an authorization token:
-Authorization: Bearer <token>
-Passwords are hashed before being stored.
-Authentication and authorization are used to ensure that users can only access resources they own or documents that have been shared with groups they belong to.
-
-Group Collaboration
-AskTheDocs supports collaborative document access.
-Users can:
-* Create a group
-* Join a group using an invite code
-* View group members
-* Share owned documents with a group
-* View shared documents
-* Ask questions using shared group documents
-* Remove shared documents
-* Delete groups they own
-Access control is enforced so that users cannot access private documents belonging to unrelated users.
-
-Project Structure
-askthedocs/
-├── backend/
-│   ├── app/
-│   │   ├── db/
-│   │   ├── routes/
-│   │   ├── worker/
-│   │   ├── auth.py
-│   │   ├── config.py
-│   │   ├── dependencies.py
-│   │   └── main.py
-│   ├── migrations/
-│   ├── .env.example
-│   └── requirements.txt
-│
-├── frontend/
-│   ├── src/
-│   ├── public/
-│   ├── .env.example
-│   └── package.json
-│
-├── .gitignore
-├── render.yaml
-└── README.md
-
-Running the Project Locally
-Prerequisites
-Make sure you have:
-* Python
-* Node.js and npm
-* PostgreSQL/Supabase database
-* OpenAI API key
-* Optional Gemini API key for answer generation fallback
-
-1. Clone the Repository
-git clone https://github.com/imaniespk/askthedocs.git
+```sh
+git clone --branch portfolio/production-upgrade https://github.com/imaniespk/askthedocs.git
 cd askthedocs
-
-2. Configure the Backend
-Navigate to the backend:
+python3.11 -m venv .venv
+source .venv/bin/activate
 cd backend
-Create a Python environment using your preferred environment manager.
-For example:
-python -m venv venv
-Activate it on macOS/Linux:
-source venv/bin/activate
-On Windows:
-venv\Scripts\activate
-Install dependencies:
-pip install -r requirements.txt
-Create your local environment file from the provided example:
-cp .env.example .env
-Configure the required values inside .env.
-Startup requires a PostgreSQL `DATABASE_URL`, an `OPENAI_API_KEY`, and a random
-`JWT_SECRET` of at least 32 bytes. Generate a separate secret for each environment
-with `openssl rand -hex 32`. Changing it invalidates existing login tokens.
-`GEMINI_API_KEY` is optional. For deployment, set `ENV=production` and configure
-`CORS_ORIGINS` with your frontend origin.
-Example:
-ENV=development
+python -m pip install -r requirements.txt
+cp -n .env.example .env
+```
 
-DATABASE_URL=
+Edit [the example settings](backend/.env.example) in your local `backend/.env` copy. Keep secrets out of Git and the frontend.
 
-OPENAI_API_KEY=
-GEMINI_API_KEY=
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection URI for the development database |
+| `OPENAI_API_KEY` | Required for document and question embeddings and primary generation |
+| `JWT_SECRET` | Generate a random secret per environment with `openssl rand -hex 32`. Rotation invalidates existing tokens. |
+| `JWT_EXPIRE_MINUTES` | Access token lifetime, default 60 minutes |
+| `CORS_ORIGINS` | Comma-separated frontend origins without spaces, default `http://localhost:5173` |
+| `GEMINI_API_KEY` | Optional secret enabling answer generation fallback |
+| `GEMINI_MODEL` | Fallback model, default `gemini-3.5-flash-lite` |
 
-JWT_SECRET=
-JWT_EXPIRE_MINUTES=60
+From `backend/`, run `python -m uvicorn app.main:app --reload`. Open [API docs](http://localhost:8000/docs) or [health](http://localhost:8000/health). The health endpoint reports the API version and process availability.
 
-CORS_ORIGINS=http://localhost:5173
+### Frontend
 
-MAX_UPLOAD_SIZE_MB=10
-Never commit your real .env file or API credentials.
-Start the backend:
-uvicorn app.main:app --reload
-The backend will normally run at:
-http://localhost:8000
+In a second terminal starting at the repository root:
 
-3. Configure the Frontend
-Open another terminal and navigate to the frontend:
+```sh
 cd frontend
-Install dependencies:
-npm install
-Create the frontend environment file:
-cp .env.example .env
-Configure:
-VITE_API_URL=http://localhost:8000
-Start the frontend:
+npm ci
+cp -n .env.example .env
 npm run dev
-The frontend will normally run at:
-http://localhost:5173
-Open that address in your browser.
+```
 
-Environment Variables
-Important backend environment variables include:
-Variable	Purpose
-DATABASE_URL	PostgreSQL/Supabase connection
-OPENAI_API_KEY	OpenAI API access
-GEMINI_API_KEY	Gemini fallback API access
-JWT_SECRET	JWT signing secret
-JWT_EXPIRE_MINUTES	Authentication token expiration
-CORS_ORIGINS	Allowed frontend origins
-MAX_UPLOAD_SIZE_MB	Maximum document upload size
-Production secrets are configured through the hosting platforms and are not stored in the repository.
+Open [localhost:5173](http://localhost:5173). The [Axios client](frontend/src/api/client.ts) uses `VITE_API_URL`, which defaults in the example to `http://localhost:8000`.
+
+## Access and data handling
+
+Passwords are hashed with bcrypt. The browser stores a signed JWT in local storage and sends it as a Bearer token. The [read policy](backend/app/db/document_access.py) checks ownership or current group membership. Revoking access prevents future retrieval of shared excerpts. Previously saved answer text remains in the conversation.
+
+OpenAI receives document chunks and questions for embedding. Answer generation sends the question and retrieved text to OpenAI. When configured, Gemini receives that prompt after a connection failure, timeout, HTTP 408, rate limit, or server error. Each generation attempt has a 30-second deadline. Embedding failures have no fallback. Use non-sensitive example documents for demos. Live requests can incur provider charges.
 
 ### Usage limits
 
@@ -288,65 +104,23 @@ Documents exceeding 100 chunks enter the error state before embedding.
 Counters reset on restart and apply separately to each process. Use shared
 counters for multiple workers and independent provider spending controls.
 
-My Contributions
-This application was developed collaboratively as a team project.
-My primary contributions included:
-* Built the initial FastAPI backend structure and project setup.
-* Implemented JWT authentication and user-scoped document and conversation APIs.
-* Developed document upload, file access, duplicate-upload validation, and document-processing improvements.
-* Implemented group-based document sharing and group-scoped document querying.
-* Added Gemini fallback support for AI responses.
-* Improved multi-document retrieval so relevant chunks could be selected across multiple documents for better context and citations.
-* Implemented conversation management features including rename, delete, and conversation export.
-* Developed user usage-statistics functionality.
-* Worked on deployment configuration and production integration using Render and Vercel.
-* Debugged authentication, routing, deployment, and document-processing issues during development.
-The Git commit history contains the individual contributions made throughout the project.
+Uploads default to 10 MiB per file. DOCX archives are limited to 1,000 entries and 50 MiB unpacked. Image-only PDFs require OCR outside this application.
 
-What I Learned
-Building AskTheDocs provided practical experience with:
-* Designing REST APIs using FastAPI
-* Building asynchronous backend services
-* Working directly with PostgreSQL using AsyncPG
-* Implementing JWT authentication
-* Designing user-level authorization and access control
-* Processing different document formats
-* Working with background tasks
-* Implementing vector embeddings
-* Using PostgreSQL pgvector
-* Building semantic search
-* Understanding retrieval-augmented generation
-* Integrating multiple AI providers
-* Creating document-grounded responses with citations
-* Developing collaborative document-sharing functionality
-* Deploying frontend and backend applications separately
-* Debugging production deployment issues
-* Collaborating with another developer using Git and GitHub
+## Verification
 
-Current Limitations
-The current version stores original uploaded documents on the backend filesystem.
-For a larger production deployment, uploaded documents should be moved to persistent object storage such as Supabase Storage, Amazon S3, or another cloud storage service.
-Additional improvements could also be made to background-job processing, automated testing, monitoring, retrieval quality, and scalability.
+Run from the repository root after installing dependencies. Backend tests use synthetic data and mock provider calls. SQLite tests cover access predicates but omit vector ranking. Live PostgreSQL, pgvector, and provider behavior require separate integration checks.
 
-Future Improvements
-Potential improvements include:
-* Move uploaded documents to persistent cloud object storage
-* Add a dedicated background task queue
-* Expand automated unit and integration testing
-* Add rate limiting
-* Improve application logging and monitoring
-* Add pagination for documents and conversations
-* Improve large-document processing
-* Add retrieval reranking
-* Improve semantic-search quality
-* Add stronger file validation and security
-* Add document-processing retry mechanisms
-* Improve application performance under concurrent usage
+```sh
+(cd backend && ../.venv/bin/python -m unittest discover -s tests -v)
+(cd frontend && npm run lint)
+(cd frontend && npm run build)
+```
 
-Contributors
-AskTheDocs was developed collaboratively by:
-* Manish Sapkota
-* Sushan Paudel
+For a manual check, upload a sample document containing a unique date. Ask for the date using different wording, open the source excerpt, and compare it to the original. Share the document with a second test account and verify that revoking access removes it from subsequent retrieval.
 
-Project Status
-AskTheDocs is an academic team project maintained as a portfolio project demonstrating full-stack software development, asynchronous backend development, document processing, semantic search, vector databases, authentication, collaborative access control, AI integration, and cloud deployment.
+## Deployment and limitations
+
+- [Render](render.yaml) runs Uvicorn from `backend/` with `ENV=production`. Supply the database URL, JWT secret, OpenAI key, and allowed frontend origin through the service environment. Add the optional Gemini key there only when intended.
+- [Vercel](frontend/vercel.json) serves the single-page application from `frontend/`. Set `VITE_API_URL` to the deployed backend before building.
+- PostgreSQL stores metadata, extracted text, embeddings, group membership, and chat history. Originals remain in `backend/uploads/`. The Render configuration has no persistent disk, so redeployments can break file previews.
+- Background processing runs inside the API process. Planned improvements include durable jobs, private object storage, reproducible migrations, and measured retrieval quality.

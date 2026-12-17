@@ -4,7 +4,6 @@ type Plan = {
   period: string
   description: string
   features: string[]
-  cta: string
   highlight: boolean
 }
 
@@ -20,7 +19,6 @@ const plans: Plan[] = [
       'PDF and TXT support',
       'Basic chat interface',
     ],
-    cta: 'Get started',
     highlight: false,
   },
   {
@@ -36,7 +34,6 @@ const plans: Plan[] = [
       'Document preview panel',
       'Priority processing',
     ],
-    cta: 'Start Pro',
     highlight: true,
   },
   {
@@ -52,17 +49,16 @@ const plans: Plan[] = [
       'SLA guarantee',
       'Priority support',
     ],
-    cta: 'Contact sales',
     highlight: false,
   },
 ]
 
 export default function PricingPage() {
   return (
-    <div className="max-w-5xl mx-auto px-8 py-16">
+    <div className="max-w-5xl mx-auto px-8 py-16 overflow-y-auto">
       <div className="text-center mb-12">
-        <h1 className="text-3xl font-bold text-gray-900 mb-3">Simple, transparent pricing</h1>
-        <p className="text-gray-500">Choose the plan that fits your needs. No hidden fees.</p>
+        <h1 className="text-3xl font-bold text-gray-900 mb-3">Proposed plans</h1>
+        <p className="text-gray-500">These plans are a design concept. The demo has no billing or subscriptions.</p>
       </div>
 
       <div className="grid gap-6 md:grid-cols-3">
@@ -75,12 +71,6 @@ export default function PricingPage() {
                 : 'border-gray-200 bg-white text-gray-900'
             }`}
           >
-            {plan.highlight && (
-              <span className="absolute -top-3 left-1/2 -translate-x-1/2 bg-indigo-500 text-white text-xs font-semibold px-3 py-1 rounded-full">
-                Most popular
-              </span>
-            )}
-
             <p className={`text-sm font-semibold mb-1 ${plan.highlight ? 'text-indigo-200' : 'text-indigo-600'}`}>
               {plan.name}
             </p>
@@ -99,7 +89,7 @@ export default function PricingPage() {
               {plan.description}
             </p>
 
-            <ul className="space-y-2.5 mb-7 flex-1">
+            <ul className="space-y-2.5 flex-1">
               {plan.features.map(f => (
                 <li key={f} className={`flex items-start gap-2 text-sm ${plan.highlight ? 'text-white' : 'text-gray-700'}`}>
                   <svg className={`w-4 h-4 mt-0.5 flex-shrink-0 ${plan.highlight ? 'text-indigo-200' : 'text-indigo-600'}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
@@ -109,23 +99,10 @@ export default function PricingPage() {
                 </li>
               ))}
             </ul>
-
-            <button
-              className={`w-full py-2.5 text-sm font-medium rounded-lg transition-colors ${
-                plan.highlight
-                  ? 'bg-white text-indigo-600 hover:bg-indigo-50'
-                  : 'bg-indigo-600 text-white hover:bg-indigo-700'
-              }`}
-            >
-              {plan.cta}
-            </button>
           </div>
         ))}
       </div>
 
-      <p className="mt-10 text-center text-sm text-gray-400">
-        All plans include a 14-day free trial. No credit card required to start.
-      </p>
     </div>
   )
 }
