@@ -24,7 +24,7 @@ class UploadParser(MultiPartParser):
         self.complete = True
 
     async def parse(self):
-        # Starlette 0.37 only cleans up MultiPartException, not disconnects or EOF.
+        # Also close spooled files when parsing returns without a final boundary.
         try:
             form = await super().parse()
             if not self.complete:
