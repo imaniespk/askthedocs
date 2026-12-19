@@ -11,6 +11,7 @@ from config_fixture import TEST_ENV
 
 with patch.dict(os.environ, TEST_ENV):
     from app.routes import auth
+    from app import dependencies
 
 
 class AuthTests(TestCase):
@@ -22,6 +23,20 @@ class AuthTests(TestCase):
         self.addCleanup(self.client.close)
         self.pool = AsyncMock()
         self.get_pool = self.enterContext(patch.object(auth, "get_pool", return_value=self.pool))
+        self.enterContext(patch.object(dependencies, "get_pool", return_value=self.pool))
+
+    def test_profile_and_password_change(self):
+        uid = uuid4()
+        self.client.headers["Authorization"] = "Bearer " + auth.create_access_token(uid)
+        self.pool.fetchval.side_effect = [0, "person@example.com", 0, 0, 1, 1]
+        self.pool.fetchrow.return_value = dict(password_hash=auth.hash_password("original"), password_version=0)
+        self.assertEqual(self.client.get("/auth/me").json(), {"email": "person@example.com"})
+        body = {"current_password": "invalid", "password": "updated password"}
+        self.assertEqual(self.client.post("/auth/change-password", json=body).status_code, 400)
+        body["current_password"] = "original"
+        result = self.client.post("/auth/change-password", json=body)
+        self.assertEqual(dependencies.decode_token(result.json()["access_token"]), (uid, 1))
+        self.assertEqual(self.client.get("/auth/me").status_code, 401)
 
     def register(self, password, email="person@example.com"):
         return self.client.post("/auth/register", json={"email": email, "password": password})
@@ -68,7 +83,8 @@ class AuthTests(TestCase):
             self.assertEqual(self.register("12345678").status_code, 409)
 
     def test_legacy_login(self):
-        account = dict(email="Person@example.com", id=uuid4(), password_hash=auth.hash_password("short"))
+        account = dict(email="Person@example.com", id=uuid4(), password_version=0,
+                       password_hash=auth.hash_password("short"))
         self.pool.fetch.return_value = [account]
         self.assertEqual(self.login("person@example.com", "short").status_code, 200)
         self.pool.fetch.return_value = [account, dict(account, email="PERSON@example.com")]

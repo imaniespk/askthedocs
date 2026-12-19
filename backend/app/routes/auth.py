@@ -3,6 +3,7 @@ from uuid import UUID
 from asyncpg import UniqueViolationError
 from email_validator import EmailNotValidError, validate_email
 from fastapi import APIRouter, Depends, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field, field_validator
@@ -33,9 +34,8 @@ class AuthRoute(APIRoute):
 router = APIRouter(prefix="/auth", tags=["auth"], route_class=AuthRoute)
 
 
-class LoginIn(BaseModel):
+class EmailIn(BaseModel):
     email: str
-    password: str = Field(repr=False)
 
     @field_validator("email")
     @classmethod
@@ -47,6 +47,10 @@ class LoginIn(BaseModel):
             raise HTTPException(422, "Enter a valid email address.") from None
         return email
 
+
+class LoginIn(EmailIn):
+    password: str = Field(repr=False)
+
     @field_validator("password")
     @classmethod
     def check_password(cls, value: str) -> str:
@@ -55,15 +59,21 @@ class LoginIn(BaseModel):
         return value
 
 
-class RegisterIn(LoginIn):
+class PasswordIn(BaseModel):
+    password: str = Field(repr=False)
+
     @field_validator("password")
     @classmethod
     def check_new_password(cls, value: str) -> str:
-        if not value.strip() or len(value) < 8:
+        if not value.strip() or len(value) < 8 or "\x00" in value:
             raise HTTPException(422, "Use at least 8 characters, including a non-space character.")
         if len(value.encode("utf-8")) > 72:
             raise HTTPException(422, "Password exceeds the 72-byte limit.")
         return value
+
+
+class RegisterIn(EmailIn, PasswordIn):
+    pass
 
 
 class TokenOut(BaseModel):
@@ -95,7 +105,7 @@ async def login(body: LoginIn):
     pool = await get_pool()
     # Preserve exact matches for legacy accounts that differ only in case.
     rows = await pool.fetch(
-        """SELECT id, email, password_hash FROM users
+        """SELECT id, email, password_hash, password_version FROM users
            WHERE lower(email) = lower($1)
            ORDER BY (email = $1) DESC LIMIT 2""",
         body.email,
@@ -103,7 +113,45 @@ async def login(body: LoginIn):
     row = rows[0] if rows and (len(rows) == 1 or rows[0]["email"] == body.email) else None
     if not row or not verify_password(body.password, row["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid email or password.")
-    return TokenOut(access_token=create_access_token(row["id"]))
+    return TokenOut(access_token=create_access_token(row["id"], row["password_version"]))
+
+
+class ChangeIn(PasswordIn):
+    current_password: str = Field(repr=False, min_length=1)
+
+
+@router.get("/me")
+async def profile(user_id: UUID = Depends(get_current_user)):
+    pool = await get_pool()
+    return {"email": await pool.fetchval("SELECT email FROM users WHERE id = $1", user_id)}
+
+
+async def replace_password(user_id: UUID, version: int, password: str):
+    pool = await get_pool()
+    hashed = await run_in_threadpool(hash_password, password)
+    # Compare and increment atomically so concurrent reset attempts cannot both succeed.
+    updated = await pool.fetchval(
+        """UPDATE users SET password_hash = $1, password_version = password_version + 1
+           WHERE id = $2 AND password_version = $3 RETURNING password_version""",
+        hashed, user_id, version,
+    )
+    if updated is None:
+        raise HTTPException(400, "Password already changed. Request a new link or sign in.")
+    return updated
+
+
+@router.post("/change-password", response_model=TokenOut)
+async def change_password(body: ChangeIn, user_id: UUID = Depends(get_current_user)):
+    pool = await get_pool()
+    row = await pool.fetchrow("SELECT password_hash, password_version FROM users WHERE id = $1", user_id)
+    if not row or "\x00" in body.current_password or not await run_in_threadpool(
+        verify_password, body.current_password, row["password_hash"]
+    ):
+        raise HTTPException(400, "Current password is incorrect.")
+    if body.password == body.current_password:
+        raise HTTPException(400, "Choose a different new password.")
+    version = await replace_password(user_id, row["password_version"], body.password)
+    return TokenOut(access_token=create_access_token(user_id, version))
 
 
 class StatsOut(BaseModel):

@@ -2,7 +2,7 @@
 
 Ask questions about PDFs, Word documents, and text files. Compare selected documents, inspect the retrieved passages, and share files with a study group. Conversations can be renamed, exported as text, or deleted.
 
-[Web application](https://askthedocs-omega.vercel.app/) · [API health](https://askthedocs.onrender.com/health) · [Local setup](#local-setup) · [Verification](#verification)
+[Web application](https://askthedocs-theta.vercel.app/) · [API health](https://askthedocs.onrender.com/health) · [Local setup](#local-setup) · [Verification](#verification)
 
 ## Project history
 
@@ -124,3 +124,11 @@ For a manual check, upload a sample document containing a unique date. Ask for t
 - [Vercel](frontend/vercel.json) serves the single-page application from `frontend/`. Set `VITE_API_URL` to the deployed backend before building.
 - PostgreSQL stores metadata, extracted text, embeddings, group membership, and chat history. Originals remain in `backend/uploads/`. The Render configuration has no persistent disk, so redeployments can break file previews.
 - Background processing runs inside the API process. Planned improvements include durable jobs, private object storage, reproducible migrations, and measured retrieval quality.
+
+### Profile and password changes
+
+Apply [account_security.sql](backend/migrations/account_security.sql) before deploying
+the account routes. It adds a version counter to each user. Changing a password
+requires the current password, increments the counter, and issues a new token for
+the current session. Other sessions are rejected on their next authenticated request.
+Email recovery is not enabled.

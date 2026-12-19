@@ -1,8 +1,8 @@
-import { BrowserRouter, Routes, Route, Link, NavLink, Navigate, useNavigate } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Link, NavLink, Navigate, useLocation } from 'react-router-dom'
 import { useState } from 'react'
-import { PendingUpload, usePendingUpload } from './upload'
-import { useQueryClient } from '@tanstack/react-query'
-import { BookOpenText, Menu, X, LogOut } from 'lucide-react'
+import { PendingUpload } from './upload'
+import { BookOpenText, Menu, X, CircleUserRound } from 'lucide-react'
+import AccountPage from './pages/AccountPage'
 import { Toaster } from 'react-hot-toast'
 import HomePage from './pages/HomePage'
 import DocumentsPage from './pages/DocumentsPage'
@@ -14,10 +14,8 @@ import PricingPage from './pages/PricingPage'
 import GroupsPage from './pages/GroupsPage'
 
 function Nav() {
+  useLocation()
   const [open, setOpen] = useState(false)
-  const navigate = useNavigate()
-  const qc = useQueryClient()
-  const { setFile } = usePendingUpload()
   const signed = Boolean(localStorage.getItem('token'))
   return (
     <header
@@ -42,19 +40,7 @@ function Nav() {
       </nav>
       <div className="account">
         {signed ? (
-          <button
-            className="action"
-            onClick={() => {
-              localStorage.removeItem('token')
-              qc.clear()
-              setFile(null)
-              setOpen(false)
-              navigate('/login')
-            }}
-          >
-            <LogOut size={16} />
-            Log out
-          </button>
+          <Link className="action" to="/profile"><CircleUserRound size={18} /> Profile</Link>
         ) : (
           <>
             <Link to="/login">Sign in</Link>
@@ -109,6 +95,7 @@ export default function App() {
                 }
               />
               <Route path="/login" element={<LoginPage />} />
+              <Route path="/profile" element={<PrivateRoute><AccountPage /></PrivateRoute>} />
               <Route path="/register" element={<RegisterPage />} />
               <Route
                 path="/groups"
