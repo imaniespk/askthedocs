@@ -1,6 +1,8 @@
 import { useState, useRef, useEffect } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import DOMPurify from 'dompurify'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import axios from 'axios'
 import { useLocation } from 'react-router-dom'
 import { History, PanelRight, X } from 'lucide-react'
@@ -35,35 +37,17 @@ type Conversation = {
 }
 
 function MessageText({ text }: { text: string }) {
-  const paragraphs = text.split(/\n\n+/).filter(Boolean)
-  if (paragraphs.length <= 1) {
-    const lines = text.split('\n')
-    return (
-      <p>
-        {lines.map((line, i) => (
-          <span key={i}>
-            {line}
-            {i < lines.length - 1 && <br />}
-          </span>
-        ))}
-      </p>
-    )
-  }
   return (
-    <div className="space-y-3">
-      {paragraphs.map((para, i) => {
-        const lines = para.split('\n')
-        return (
-          <p key={i}>
-            {lines.map((line, j) => (
-              <span key={j}>
-                {line}
-                {j < lines.length - 1 && <br />}
-              </span>
-            ))}
-          </p>
-        )
-      })}
+    <div className="answer">
+      <Markdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img', 'input']}
+        components={{
+          a: ({ href, children }) => /^https?:\/\//i.test(href ?? '')
+            ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
+            : <>{children}</>,
+          table: ({ children }) => <div className="overflow-x-auto"><table>{children}</table></div>,
+        }}>
+        {text}
+      </Markdown>
     </div>
   )
 }

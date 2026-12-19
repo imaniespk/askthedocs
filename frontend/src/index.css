@@ -516,3 +516,14 @@ main > div:not(.home):not(.chatspace) {
     font-size: 16px;
   }
 }
+.answer { overflow-wrap: anywhere; }
+.answer > * + *, .answer li + li { margin-top: .65rem; }
+.answer :is(h1,h2,h3,h4,h5,h6) { font-size: 1rem; font-weight: 700; color: #154d40; }
+.answer :is(ul,ol) { padding-left: 1.5rem; list-style: disc; }
+.answer ol { list-style: decimal; }
+.answer a { color: #126951; text-decoration: underline; }
+.answer blockquote { border-left: 3px solid #8cb7a6; padding-left: .8rem; }
+.answer th, .answer td { padding: .4rem .65rem; border: 1px solid #ceddd6; text-align: left; }
+.answer th, .answer code, .answer pre { background: #eef5f1; }
+.answer pre { overflow-x: auto; padding: .75rem; border-radius: .4rem; }
+.answer code { font-size: .9em; }
