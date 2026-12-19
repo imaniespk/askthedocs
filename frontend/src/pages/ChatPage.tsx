@@ -15,8 +15,9 @@ type Document = {
 
 type Source = {
   chunk_id: string
+  document_id: string
   filename: string
-  page_number: number
+  page_number: number | null
   content: string
 }
 
@@ -67,7 +68,7 @@ function MessageText({ text }: { text: string }) {
   )
 }
 
-function SourcesBlock({ sources }: { sources: Source[] }) {
+function SourcesBlock({ sources, onOpen }: { sources: Source[]; onOpen: (source: Source) => void }) {
   const [open, setOpen] = useState(false)
   return (
     <div className="max-w-[85%] mt-1.5">
@@ -96,15 +97,16 @@ function SourcesBlock({ sources }: { sources: Source[] }) {
       {open && (
         <div className="mt-2 space-y-2">
           {sources.map((s) => (
-            <div key={s.chunk_id} className="border-l-2 border-indigo-200 pl-3 py-0.5">
-              <p className="text-xs font-medium text-gray-600 truncate">
+            <button key={s.chunk_id} type="button" onClick={() => onOpen(s)}
+              className="block w-full text-left border-l-2 border-indigo-200 pl-3 py-1 hover:bg-gray-100 focus-visible:outline">
+              <span className="block text-xs font-medium text-gray-600 truncate underline">
                 {s.filename}
-                {s.filename.toLowerCase().endsWith('.pdf') && (
+                {s.filename.toLowerCase().endsWith('.pdf') && s.page_number != null && (
                   <span className="text-gray-500 font-normal"> · p.{s.page_number}</span>
                 )}
-              </p>
-              <p className="text-xs text-gray-400 italic line-clamp-2 mt-0.5">{s.content.trim()}</p>
-            </div>
+              </span>
+              <span className="text-xs text-gray-500 italic line-clamp-2 mt-0.5">{s.content.trim()}</span>
+            </button>
           ))}
         </div>
       )}
@@ -119,13 +121,13 @@ type PreviewState =
   | { type: 'docx'; html: string }
   | { type: 'error' }
 
-function PdfPreview({ blob }: { blob: Blob }) {
+function PdfPreview({ blob, page }: { blob: Blob; page: number }) {
   const frame = useRef<HTMLIFrameElement>(null)
   useEffect(() => {
     const url = URL.createObjectURL(blob)
-    if (frame.current) frame.current.src = url
+    if (frame.current) frame.current.src = url + '#page=' + page
     return () => URL.revokeObjectURL(url)
-  }, [blob])
+  }, [blob, page])
   return <iframe ref={frame} title="PDF preview" className="w-full h-full border-0" />
 }
 
@@ -138,6 +140,8 @@ export default function ChatPage() {
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
   const [pinnedPreviewId, setPinnedPreviewId] = useState<string | null>(null)
+  const [citation, setCitation] = useState<Source | null>(null)
+  const [jump, setJump] = useState(0)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -171,7 +175,17 @@ export default function ChatPage() {
     pinnedPreviewId && selectedDocs.has(pinnedPreviewId)
       ? pinnedPreviewId
       : selectedDocs.values().next().value
-  const previewDoc = readyDocs.find((doc) => doc.id === targetId)
+  const previewDoc = readyDocs.find((doc) => doc.id === (citation?.document_id ?? targetId))
+  function openSource(source: Source) {
+    if (!readyDocs.some(doc => doc.id === source.document_id)) {
+      toast.error('This source is unavailable.')
+      return
+    }
+    setCitation(source)
+    // Remount even on a repeated click if the reader scrolled away.
+    setJump(value => value + 1)
+    setPanel('preview')
+  }
   const previewQuery = useQuery({
     queryKey: ['preview', previewDoc?.id],
     enabled: !!previewDoc,
@@ -224,6 +238,7 @@ export default function ChatPage() {
   })
 
   async function switchConversation(id: string) {
+    setCitation(null)
     setPanel(null)
     try {
       const res = await client.get(`${API}/conversations/${id}/messages`)
@@ -245,6 +260,7 @@ export default function ChatPage() {
   }
 
   function startNewConversation() {
+    setCitation(null)
     setPanel(null)
     setConversationId(null)
     setMessages([])
@@ -306,6 +322,7 @@ export default function ChatPage() {
   }
 
   function toggleDoc(id: string) {
+    setCitation(null)
     setSelectedDocs((prev) => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
@@ -474,13 +491,11 @@ export default function ChatPage() {
               <p className="text-xs text-gray-400">Preview</p>
             </div>
             <button
-              onClick={() =>
-                setSelectedDocs((prev) => {
-                  const n = new Set(prev)
-                  n.delete(previewDoc.id)
-                  return n
-                })
-              }
+              onClick={() => {
+                setPanel(null)
+                if (citation && targetId !== previewDoc.id) setCitation(null)
+                else toggleDoc(previewDoc.id)
+              }}
               className="ml-2 text-gray-400 hover:text-gray-600 flex-shrink-0"
               title="Close preview"
             >
@@ -495,7 +510,7 @@ export default function ChatPage() {
                 <span className="w-5 h-5 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
               </div>
             )}
-            {preview?.type === 'pdf' && <PdfPreview blob={preview.blob} />}
+            {preview?.type === 'pdf' && <PdfPreview key={jump} blob={preview.blob} page={citation?.page_number || 1} />}
             {preview?.type === 'txt' && (
               <pre className="p-4 text-xs text-gray-700 font-mono overflow-auto h-full whitespace-pre-wrap leading-relaxed">
                 {preview.content}
@@ -560,6 +575,7 @@ export default function ChatPage() {
                           return n
                         })
                       }
+                      setCitation(null)
                       setPinnedPreviewId(doc.id)
                     }}
                     title={isSelected ? 'Click to preview this document' : 'Select and preview'}
@@ -611,7 +627,7 @@ export default function ChatPage() {
                 >
                   {msg.role === 'assistant' ? <MessageText text={msg.text} /> : msg.text}
                 </div>
-                {msg.sources && msg.sources.length > 0 && <SourcesBlock sources={msg.sources} />}
+                {msg.sources && msg.sources.length > 0 && <SourcesBlock sources={msg.sources} onOpen={openSource} />}
               </div>
             ))
           )}

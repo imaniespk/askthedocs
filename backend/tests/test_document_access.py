@@ -131,6 +131,7 @@ class DocumentAccessTests(IsolatedAsyncioTestCase):
         self.embed.side_effect = revoke
         result = await self.ask([self.own, self.shared])
         self.assertEqual([s.filename for s in result.sources], ["own"])
+        self.assertEqual(result.sources[0].document_id, self.own)
         self.assertNotIn("shared", self.generate.call_args.args[0])
 
     async def test_listing_preview_and_history_after_unshare(self):
@@ -152,3 +153,4 @@ class DocumentAccessTests(IsolatedAsyncioTestCase):
         self.pool.fetch = with_history
         history = await chat.get_messages(self.conv, self.user)
         self.assertEqual([s.filename for s in history[0].sources], ["own"])
+        self.assertEqual(history[0].sources[0].document_id, self.own)

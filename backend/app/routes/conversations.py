@@ -63,7 +63,7 @@ async def _generate_answer(prompt: str) -> str:
 TOP_K = 3
 
 DOCUMENT_MATCHES = f"""
-    SELECT c.id, c.content, c.page_number, d.filename
+    SELECT c.id, c.document_id, c.content, c.page_number, d.filename
     FROM chunks c
     JOIN documents d ON d.id = c.document_id
     WHERE {CAN_READ_DOCUMENT} AND d.id = $2
@@ -90,6 +90,7 @@ class MessageIn(BaseModel):
 
 class SourceChunk(BaseModel):
     chunk_id: UUID
+    document_id: UUID
     filename: str
     page_number: int | None
     content: str
@@ -227,7 +228,7 @@ async def get_messages(conversation_id: UUID, user_id: UUID = Depends(get_curren
         if r["source_chunks"]:
             chunk_rows = await pool.fetch(
                 f"""
-                SELECT c.id, c.content, c.page_number, d.filename
+                SELECT c.id, c.document_id, c.content, c.page_number, d.filename
                 FROM chunks c
                 JOIN documents d ON d.id = c.document_id
                 WHERE {CAN_READ_DOCUMENT} AND c.id = ANY($2::uuid[])
@@ -238,6 +239,7 @@ async def get_messages(conversation_id: UUID, user_id: UUID = Depends(get_curren
             sources = [
                 SourceChunk(
                     chunk_id=cr["id"],
+                    document_id=cr["document_id"],
                     filename=cr["filename"],
                     page_number=cr["page_number"],
                     content=cr["content"],
@@ -307,7 +309,7 @@ async def ask_question(
     if body.group_id:
         chunk_rows = await pool.fetch(
             """
-            SELECT c.id, c.content, c.page_number, d.filename
+            SELECT c.id, c.document_id, c.content, c.page_number, d.filename
             FROM chunks c
             JOIN documents d ON d.id = c.document_id
             JOIN group_documents gd ON gd.document_id = d.id
@@ -334,7 +336,7 @@ async def ask_question(
             for doc_id in document_ids:
                 first_chunk = await pool.fetchrow(
                     f"""
-                    SELECT c.id, c.content, c.page_number, d.filename
+                    SELECT c.id, c.document_id, c.content, c.page_number, d.filename
                     FROM chunks c
                     JOIN documents d ON d.id = c.document_id
                     WHERE {CAN_READ_DOCUMENT} AND d.id = $2
@@ -369,7 +371,7 @@ async def ask_question(
     else:
         chunk_rows = await pool.fetch(
             """
-            SELECT c.id, c.content, c.page_number, d.filename
+            SELECT c.id, c.document_id, c.content, c.page_number, d.filename
             FROM chunks c
             JOIN documents d ON d.id = c.document_id
             WHERE d.user_id = $2
@@ -436,6 +438,7 @@ Answer:"""
         [
             SourceChunk(
                 chunk_id=r["id"],
+                document_id=r["document_id"],
                 filename=r["filename"],
                 page_number=r["page_number"],
                 content=r["content"],
