@@ -12,6 +12,23 @@ import RegisterPage from './pages/RegisterPage'
 import AboutPage from './pages/AboutPage'
 import PricingPage from './pages/PricingPage'
 import GroupsPage from './pages/GroupsPage'
+import PolicyPage from './pages/PolicyPage'
+
+function PublicFooter() {
+  const { pathname } = useLocation()
+  if (!['/', '/about', '/pricing', '/privacy', '/terms'].includes(pathname)) return null
+  return (
+    <footer className="mt-auto shrink-0 border-t border-[#dce6df] bg-[#fffefa]">
+      <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-6 py-6 text-sm">
+        <Link to="/" className="flex items-center gap-2 font-bold"><BookOpenText size={20} />AskTheDocs</Link>
+        <nav aria-label="Legal" className="flex flex-wrap gap-x-6 gap-y-2 text-indigo-700">
+          <Link className="hover:underline" to="/privacy">Privacy Policy</Link>
+          <Link className="hover:underline" to="/terms">Terms of Service</Link>
+        </nav>
+      </div>
+    </footer>
+  )
+}
 
 function Nav() {
   useLocation()
@@ -106,8 +123,11 @@ export default function App() {
                 }
               />
               <Route path="/about" element={<AboutPage />} />
+              <Route path="/privacy" element={<PolicyPage kind="privacy" />} />
+              <Route path="/terms" element={<PolicyPage kind="terms" />} />
               <Route path="/pricing" element={<PricingPage />} />
             </Routes>
+            <PublicFooter />
           </main>
           <Toaster position="top-right" toastOptions={{ duration: 3000 }} />
         </div>
